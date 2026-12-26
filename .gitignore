@@ -9,6 +9,7 @@ node_modules/
 dist/
 .cdk.out/
 cdk.out/
+cdk.context.json
 .idea/
 .vscode/
 backend/uploads/

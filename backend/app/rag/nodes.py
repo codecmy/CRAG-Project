@@ -118,9 +118,7 @@ async def eval_each_doc_node(state: CRAGState) -> dict[str, Any]:
     results = await asyncio.gather(*(score_one(i, d) for i, d in enumerate(docs)))
     scored = [r for r in results if r is not None]
     scores = [r["score"] for r in scored]
-    good_docs = [
-        docs[r["index"]] for r in scored if r["kept"]
-    ]
+    good_docs = [docs[r["index"]] for r in scored if r["kept"]]
 
     if any(s > settings.upper_th for s in scores):
         verdict = "CORRECT"
@@ -130,9 +128,7 @@ async def eval_each_doc_node(state: CRAGState) -> dict[str, Any]:
         reason = f"All retrieved chunks scored < {settings.lower_th}."
     else:
         verdict = "AMBIGUOUS"
-        reason = (
-            f"No chunk scored > {settings.upper_th}, but not all were < {settings.lower_th}."
-        )
+        reason = f"No chunk scored > {settings.upper_th}, but not all were < {settings.lower_th}."
 
     return {
         "doc_scores": scored,

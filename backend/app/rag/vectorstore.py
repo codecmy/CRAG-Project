@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
+from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
