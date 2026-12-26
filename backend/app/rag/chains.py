@@ -124,7 +124,7 @@ def get_chains() -> dict[str, Runnable]:
                 "- 0.0: chunk is irrelevant\n"
                 "Be conservative with high scores.\n"
                 "Also return a short reason.\n"
-                'Output ONLY a single JSON object (not an array): {"score": 0.9, "reason": "..."}.\n'
+                'Output ONLY a single JSON object (not an array): {{"score": 0.9, "reason": "..."}}.\n'
                 "{format_hint}",
             ),
             ("human", "Question: {question}\n\nChunk:\n{chunk}"),
@@ -137,7 +137,7 @@ def get_chains() -> dict[str, Runnable]:
                 "You are a strict relevance filter.\n"
                 "Return keep=true only if the sentence directly helps answer the question.\n"
                 "Use ONLY the sentence.\n"
-                'Output ONLY a single JSON object (not an array): {"keep": true} or {"keep": false}.\n'
+                'Output ONLY a single JSON object (not an array): {{"keep": true}} or {{"keep": false}}.\n'
                 "{format_hint}",
             ),
             ("human", "Question: {question}\n\nSentence:\n{sentence}"),
@@ -153,7 +153,7 @@ def get_chains() -> dict[str, Runnable]:
                 "- If the question implies recency (e.g., recent/latest/last week/last month), "
                 "add a constraint like (last 30 days).\n"
                 "- Do NOT answer the question.\n"
-                'Output ONLY a single JSON object (not an array): {"query": "..."}\n'
+                'Output ONLY a single JSON object (not an array): {{"query": "..."}}\n'
                 "{format_hint}",
             ),
             ("human", "Question: {question}"),

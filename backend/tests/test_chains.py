@@ -7,10 +7,37 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.documents import Document
 from langchain_core.exceptions import OutputParserException
-from app.rag.chains import KeepOrDrop, parse_structured
+from app.rag.chains import KeepOrDrop, get_chains, parse_structured
 from app.rag.nodes import _call_groq, eval_each_doc_node, refine, rewrite_query_node
 from app.rag.state import CRAGState
 from app.rate_limit.budgets import RunBudget
+
+
+def test_prompt_templates_escape_example_json_braces():
+    chains = get_chains()
+    cases = [
+        ("doc_eval", {"question": "q", "chunk": "c"}),
+        ("filter", {"question": "q", "sentence": "s"}),
+        ("rewrite", {"question": "q"}),
+        ("answer", {"question": "q", "context": "c"}),
+    ]
+    expected_vars = {
+        "doc_eval": {"question", "chunk"},
+        "filter": {"question", "sentence"},
+        "rewrite": {"question"},
+        "answer": {"question", "context"},
+    }
+    for name, payload in cases:
+        prompt = chains[name].first
+        assert set(prompt.input_variables) == expected_vars[name]
+        messages = prompt.format_messages(**payload)
+        if name != "answer":
+            assert (
+                '"score"' in messages[0].content
+                or '"keep"' in messages[0].content
+                or '"query"' in messages[0].content
+            )
+        assert messages[-1].content
 
 
 def test_parse_structured_accepts_array_of_objects():
