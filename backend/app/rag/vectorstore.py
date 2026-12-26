@@ -89,17 +89,24 @@ def get_vectorstore() -> QdrantVectorStore:
         )
 
 
+def _require_owner(user_id: str) -> str:
+    """Never allow an empty tenant filter — that would turn a filtered query into a global one."""
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("A non-empty owner_id is required for all Qdrant operations")
+    return user_id
+
+
 def owner_filter(user_id: str) -> qmodels.Filter:
+    _require_owner(user_id)
     return qmodels.Filter(
         must=[
-            qmodels.FieldCondition(
-                key="metadata.owner_id", match=qmodels.MatchValue(value=user_id)
-            )
+            qmodels.FieldCondition(key="metadata.owner_id", match=qmodels.MatchValue(value=user_id))
         ]
     )
 
 
 def get_retriever(user_id: str, k: int | None = None) -> Any:
+    _require_owner(user_id)
     store = get_vectorstore()
     return store.as_retriever(
         search_type="similarity",
@@ -111,6 +118,9 @@ def get_retriever(user_id: str, k: int | None = None) -> Any:
 
 
 def add_documents(user_id: str, document_id: str, filename: str, chunks: list[Document]) -> None:
+    _require_owner(user_id)
+    # Idempotent retry: remove any points from a previous attempt before upserting.
+    delete_document(user_id, document_id)
     for i, chunk in enumerate(chunks):
         chunk.metadata = {
             **chunk.metadata,
@@ -123,6 +133,7 @@ def add_documents(user_id: str, document_id: str, filename: str, chunks: list[Do
 
 
 def delete_document(user_id: str, document_id: str) -> None:
+    _require_owner(user_id)
     get_qdrant_client().delete(
         collection_name=settings.qdrant_collection,
         points_selector=qmodels.FilterSelector(

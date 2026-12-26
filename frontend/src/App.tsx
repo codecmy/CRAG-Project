@@ -52,6 +52,12 @@ function Workspace() {
   }, [refreshThreads, refreshDocuments])
 
   useEffect(() => {
+    if (!documents.some((d) => d.status === 'processing')) return
+    const timer = setInterval(() => void refreshDocuments(), 3000)
+    return () => clearInterval(timer)
+  }, [documents, refreshDocuments])
+
+  useEffect(() => {
     if (!rateNotice) return
     const t = setTimeout(() => setRateNotice(null), 10000)
     return () => clearTimeout(t)

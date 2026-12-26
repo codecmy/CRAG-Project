@@ -1,12 +1,15 @@
-"""Uploaded PDF storage: local volume in dev, S3 in AWS."""
+"""Uploaded PDF storage: local volume in dev, S3 in AWS (with per-job temp files)."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 from pathlib import Path
+from uuid import uuid4
 
 from app.config import settings
+
+TEMP_UPLOAD_DIR = Path("/tmp/crag-uploads")
 
 
 async def save_object(key: str, data: bytes) -> str:
@@ -29,17 +32,33 @@ async def save_object(key: str, data: bytes) -> str:
 
 
 def local_path(storage_key: str) -> str:
+    """Return a filesystem path to the PDF; S3 objects are downloaded to unique temp files."""
     if settings.storage_backend == "s3":
         import boto3
 
-        root = Path("/tmp/crag-uploads")
-        root.mkdir(parents=True, exist_ok=True)
-        target = root / Path(storage_key).name
+        TEMP_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        target = TEMP_UPLOAD_DIR / f"{uuid4().hex}.pdf"
         boto3.client("s3", region_name=settings.aws_region).download_file(
             settings.s3_bucket, storage_key, str(target)
         )
         return str(target)
     return storage_key
+
+
+def cleanup_local_path(path: str) -> None:
+    """Delete a downloaded S3 temp file; leave the persistent local upload alone."""
+    if settings.storage_backend != "s3":
+        return
+    try:
+        candidate = Path(path).resolve()
+    except OSError:
+        return
+    if candidate.parent != TEMP_UPLOAD_DIR.resolve() or not candidate.name.endswith(".pdf"):
+        return
+    try:
+        os.remove(candidate)
+    except OSError:
+        pass
 
 
 async def delete_object(storage_key: str) -> None:

@@ -11,8 +11,17 @@ from app.config import settings
 from app.rag.vectorstore import add_documents
 
 
+class IngestionError(Exception):
+    """Raised when a PDF violates ingestion limits or cannot be processed."""
+
+
 def ingest_pdf(owner_id: str, document_id: str, file_path: str | Path, filename: str) -> int:
     docs = PyPDFLoader(str(file_path)).load()
+    if len(docs) > settings.max_pdf_pages:
+        raise IngestionError(
+            f"PDF has {len(docs)} pages, exceeding the {settings.max_pdf_pages}-page limit"
+        )
+
     chunks = RecursiveCharacterTextSplitter(
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
@@ -22,6 +31,13 @@ def ingest_pdf(owner_id: str, document_id: str, file_path: str | Path, filename:
     for chunk in chunks:
         chunk.page_content = chunk.page_content.encode("utf-8", "ignore").decode("utf-8", "ignore")
 
-    if chunks:
-        add_documents(owner_id, document_id, filename, chunks)
+    if not chunks or not any(c.page_content.strip() for c in chunks):
+        raise IngestionError("PDF contains no extractable text")
+    if len(chunks) > settings.max_chunks_per_document:
+        raise IngestionError(
+            f"PDF produced {len(chunks)} chunks, exceeding the "
+            f"{settings.max_chunks_per_document}-chunk limit"
+        )
+
+    add_documents(owner_id, document_id, filename, chunks)
     return len(chunks)

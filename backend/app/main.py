@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.db.postgres import checkpointer, init_db
+from app.rag.ingest_queue import close as close_ingest_queue
 from app.rate_limit.limiter import RateLimitExceeded, limiter
 from app.routers import chat, documents, health
 
@@ -30,6 +31,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.checkpointer = saver
         yield
     await limiter.close()
+    await close_ingest_queue()
     logger.info("CRAG backend stopped")
 
 
@@ -45,7 +47,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Scope"],
+    expose_headers=[
+        "Retry-After",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Scope",
+    ],
 )
 
 

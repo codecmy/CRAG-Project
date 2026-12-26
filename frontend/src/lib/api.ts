@@ -66,6 +66,12 @@ export async function listDocuments(): Promise<DocumentItem[]> {
   return res.json()
 }
 
+export async function getDocument(id: string): Promise<DocumentItem> {
+  const res = await apiFetch(`/api/v1/documents/${encodeURIComponent(id)}`)
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
 export async function uploadDocument(file: File): Promise<DocumentItem> {
   const form = new FormData()
   form.append('file', file)

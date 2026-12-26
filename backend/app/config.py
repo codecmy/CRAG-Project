@@ -85,6 +85,16 @@ class Settings(BaseSettings):
     max_context_chars: int = 24_000
     max_question_chars: int = 2_000
     max_upload_bytes: int = 32 * 1024 * 1024
+    max_pdf_pages: int = 500
+    max_chunks_per_document: int = 1600
+    max_user_documents: int = 50
+    max_user_storage_bytes: int = 100 * 1024 * 1024
+
+    # Async ingestion queue (Redis list consumed by app.worker)
+    ingest_queue_name: str = "crag:ingest:queue"
+    ingest_block_seconds: int = 5
+    ingest_stale_after_minutes: int = 45
+    ingest_lock_seconds: int = 3600
 
     # Redis rate limits
     rate_query_per_minute: int = 10

@@ -95,23 +95,8 @@ class CragServiceStack(Stack):
         for secret in (groq_secret, tavily_secret, langsmith_secret, clerk_secret):
             secret.grant_read(backend_task.task_role)
 
-        backend_log = logs.LogGroup(
-            self, "BackendLogs", retention=logs.RetentionDays.ONE_MONTH
-        )
-        backend_container = backend_task.add_container(
-            "Backend",
-            image=ecs.ContainerImage.from_ecr_repository(backend_repo, "latest"),
-            logging=ecs.LogDrivers.aws_logs(
-                stream_prefix="backend", log_group=backend_log
-            ),
-            health_check=ecs.HealthCheck(
-                command=["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"],
-                interval=Duration.seconds(30),
-                timeout=Duration.seconds(5),
-                retries=3,
-                start_period=Duration.seconds(40),
-            ),
-            environment={
+        def shared_environment() -> dict[str, str]:
+            return {
                 "APP_ENV": deploy_env,
                 "LOG_LEVEL": "INFO",
                 "REQUIRE_AUTH": "true",
@@ -133,13 +118,36 @@ class CragServiceStack(Stack):
                 "RATE_GLOBAL_GROQ_FAST_PER_MINUTE": "9",
                 "LANGCHAIN_TRACING_V2": "true",
                 "LANGCHAIN_PROJECT": f"crag-{deploy_env}",
-            },
-            secrets={
+            }
+
+        def postgres_secrets() -> dict[str, ecs.Secret]:
+            return {
                 "POSTGRES_HOST": ecs.Secret.from_secrets_manager(postgres_secret, "host"),
                 "POSTGRES_PORT": ecs.Secret.from_secrets_manager(postgres_secret, "port"),
                 "POSTGRES_DB": ecs.Secret.from_secrets_manager(postgres_secret, "dbname"),
                 "POSTGRES_USER": ecs.Secret.from_secrets_manager(postgres_secret, "username"),
                 "POSTGRES_PASSWORD": ecs.Secret.from_secrets_manager(postgres_secret, "password"),
+            }
+
+        backend_log = logs.LogGroup(
+            self, "BackendLogs", retention=logs.RetentionDays.ONE_MONTH
+        )
+        backend_container = backend_task.add_container(
+            "Backend",
+            image=ecs.ContainerImage.from_ecr_repository(backend_repo, "latest"),
+            logging=ecs.LogDrivers.aws_logs(
+                stream_prefix="backend", log_group=backend_log
+            ),
+            health_check=ecs.HealthCheck(
+                command=["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"],
+                interval=Duration.seconds(30),
+                timeout=Duration.seconds(5),
+                retries=3,
+                start_period=Duration.seconds(40),
+            ),
+            environment=shared_environment(),
+            secrets={
+                **postgres_secrets(),
                 "GROQ_API_KEY": ecs.Secret.from_secrets_manager(groq_secret),
                 "TAVILY_API_KEY": ecs.Secret.from_secrets_manager(tavily_secret),
                 "LANGCHAIN_API_KEY": ecs.Secret.from_secrets_manager(langsmith_secret),
@@ -159,6 +167,44 @@ class CragServiceStack(Stack):
             assign_public_ip=False,
             min_healthy_percent=100,
             max_healthy_percent=200,
+        )
+
+        # --------------------------- Ingestion worker ---------------------------
+        worker_task = ecs.FargateTaskDefinition(
+            self,
+            "WorkerTask",
+            cpu=1024 if is_prod else 512,
+            memory_limit_mib=2048 if is_prod else 1024,
+            runtime_platform=ecs.RuntimePlatform(
+                cpu_architecture=ecs.CpuArchitecture.X86_64,
+                operating_system_family=ecs.OperatingSystemFamily.LINUX,
+            ),
+        )
+        uploads_bucket.grant_read_write(worker_task.task_role)
+        worker_log = logs.LogGroup(
+            self, "WorkerLogs", retention=logs.RetentionDays.ONE_MONTH
+        )
+        worker_task.add_container(
+            "Worker",
+            image=ecs.ContainerImage.from_ecr_repository(backend_repo, "latest"),
+            command=["python", "-m", "app.worker"],
+            logging=ecs.LogDrivers.aws_logs(
+                stream_prefix="worker", log_group=worker_log
+            ),
+            environment=shared_environment(),
+            secrets=postgres_secrets(),
+        )
+        worker_service = ecs.FargateService(
+            self,
+            "WorkerService",
+            cluster=cluster,
+            task_definition=worker_task,
+            desired_count=1,
+            vpc_subnets=private,
+            security_groups=[backend_sg],
+            assign_public_ip=False,
+            min_healthy_percent=0,
+            max_healthy_percent=100,
         )
 
         # --------------------------- Qdrant ---------------------------
@@ -316,6 +362,24 @@ class CragServiceStack(Stack):
             filter_pattern=logs.FilterPattern.literal("rate_limit_exceeded"),
             default_value=0,
         )
+        ingest_fail_filter = logs.MetricFilter(
+            self,
+            "IngestFailedMetricFilter",
+            log_group=worker_log,
+            metric_namespace="CRAG",
+            metric_name="IngestionFailed",
+            filter_pattern=logs.FilterPattern.literal("Ingestion failed"),
+            default_value=0,
+        )
+        cloudwatch.Alarm(
+            self,
+            "IngestionFailedAlarm",
+            metric=ingest_fail_filter.metric(),
+            threshold=3,
+            evaluation_periods=2,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        )
+
         cloudwatch.Alarm(
             self,
             "RateLimitSpikeAlarm",
