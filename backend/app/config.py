@@ -1,0 +1,167 @@
+"""Central application configuration (env-driven, AWS-friendly)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import List
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Runtime
+    app_env: str = "dev"
+    log_level: str = "INFO"
+    require_auth: bool = True
+    require_redis: bool = True
+    cors_origins: str = "http://localhost:5173,http://localhost"
+
+    # Clerk
+    clerk_publishable_key: str = ""
+    clerk_secret_key: str = ""
+    clerk_jwks_url: str = ""
+    clerk_issuer: str = ""
+    clerk_audience: str = ""
+
+    # Groq
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_fast_model: str = "openai/gpt-oss-20b"
+    groq_temperature: float = 0.0
+
+    # Tavily
+    tavily_api_key: str = ""
+
+    # Qdrant
+    qdrant_url: str = "http://qdrant:6333"
+    qdrant_api_key: str = ""
+    qdrant_collection: str = "crag_documents"
+    qdrant_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    qdrant_timeout: int = 20
+    fastembed_threads: int | None = None
+
+    # Postgres: either full URLs or discrete fields (used by ECS Secrets Manager injection)
+    postgres_url: str = ""
+    postgres_dsn: str = ""
+    postgres_host: str = "postgres"
+    postgres_port: int = 5432
+    postgres_db: str = "crag"
+    postgres_user: str = "crag"
+    postgres_password: str = "crag"
+
+    # Redis (rate limiting / distributed budgets)
+    redis_url: str = "redis://redis:6379/0"
+
+    # Storage for uploaded PDFs
+    storage_backend: str = "local"  # local | s3
+    local_upload_dir: str = "/data/uploads"
+    s3_bucket: str = ""
+    aws_region: str = "us-east-1"
+
+    # CRAG thresholds & retrieval (from 6_ambiguous.ipynb)
+    upper_th: float = 0.7
+    lower_th: float = 0.3
+    retriever_k: int = 4
+    chunk_size: int = 900
+    chunk_overlap: int = 150
+
+    # Per-run budgets (strict node-level limits)
+    max_docs_per_query: int = 4
+    max_strips_per_refine: int = 60
+    max_filter_calls: int = 8
+    max_web_results: int = 5
+    max_web_calls_per_run: int = 1
+    max_groq_calls_per_run: int = 60
+    max_tokens_per_run: int = 30_000
+    max_run_seconds: int = 45
+    max_context_chars: int = 24_000
+    max_question_chars: int = 2_000
+    max_upload_bytes: int = 32 * 1024 * 1024
+
+    # Redis rate limits
+    rate_query_per_minute: int = 10
+    rate_query_per_hour: int = 60
+    rate_query_per_day: int = 200
+    rate_ingest_per_minute: int = 5
+    rate_ingest_per_day: int = 20
+    rate_ip_per_minute: int = 30
+    rate_global_groq_per_minute: int = 16
+    rate_global_groq_main_per_minute: int = 8
+    # 1 rewrite + up to 8 sentence filters = 9 fast-model calls per CRAG run
+    rate_global_groq_fast_per_minute: int = 9
+    rate_global_tokens_per_minute: int = 60_000
+    rate_limit_enabled: bool = True
+
+    # LangSmith
+    langchain_tracing_v2: bool = False
+    langchain_api_key: str = ""
+    langchain_project: str = "crag-dev"
+
+    @property
+    def async_postgres_url(self) -> str:
+        """asyncpg URL for SQLAlchemy; built from discrete parts when no full URL is set."""
+        if self.postgres_url:
+            return self.postgres_url
+        return (
+            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+    @property
+    def sync_postgres_dsn(self) -> str:
+        """psycopg3 DSN for LangGraph PostgresSaver."""
+        if self.postgres_dsn:
+            return self.postgres_dsn
+        url = self.postgres_url
+        if url:
+            if url.startswith("postgresql+asyncpg://"):
+                return "postgresql://" + url[len("postgresql+asyncpg://") :]
+            if url.startswith("postgresql+psycopg://"):
+                return "postgresql://" + url[len("postgresql+psycopg://") :]
+            return url
+        return (
+            f"postgresql://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+    @property
+    def allowed_origins(self) -> List[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def embedding_dimension(self) -> int:
+        known = {
+            "BAAI/bge-small-en-v1.5": 384,
+            "BAAI/bge-base-en-v1.5": 768,
+            "BAAI/bge-large-en-v1.5": 1024,
+            "sentence-transformers/all-MiniLM-L6-v2": 384,
+            "intfloat/e5-small-v2": 384,
+        }
+        return known.get(self.qdrant_embedding_model, 384)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    # Mirror LangChain's standard environment variables so tracing works out of the box.
+    import os
+
+    s = Settings()
+    if s.langchain_tracing_v2:
+        os.environ["LANGCHAIN_TRACING_V2"] = "true"
+        os.environ["LANGCHAIN_PROJECT"] = s.langchain_project
+        # Ensure callback context is flushed before request completion so run URLs are captured.
+        os.environ["LANGCHAIN_CALLBACKS_BACKGROUND"] = "false"
+        if s.langchain_api_key:
+            os.environ["LANGCHAIN_API_KEY"] = s.langchain_api_key
+    return s
+
+
+settings = get_settings()

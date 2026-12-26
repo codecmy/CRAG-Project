@@ -1,0 +1,79 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_HOST_PORT:-6335}:6333"
+      - "${QDRANT_GRPC_HOST_PORT:-6336}:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-crag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crag}
+      POSTGRES_DB: ${POSTGRES_DB:-crag}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crag} -d ${POSTGRES_DB:-crag}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${REDIS_HOST_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      POSTGRES_URL: postgresql+asyncpg://${POSTGRES_USER:-crag}:${POSTGRES_PASSWORD:-crag}@postgres:5432/${POSTGRES_DB:-crag}
+      POSTGRES_DSN: postgresql://${POSTGRES_USER:-crag}:${POSTGRES_PASSWORD:-crag}@postgres:5432/${POSTGRES_DB:-crag}
+      REDIS_URL: redis://redis:6379/0
+      LOCAL_UPLOAD_DIR: /data/uploads
+      STORAGE_BACKEND: local
+      REQUIRE_AUTH: ${REQUIRE_AUTH:-true}
+    ports:
+      - "${BACKEND_HOST_PORT:-8000}:8000"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_CLERK_PUBLISHABLE_KEY: ${VITE_CLERK_PUBLISHABLE_KEY:-}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_HOST_PORT:-3001}:80"
+    depends_on:
+      - backend
+
+volumes:
+  qdrant_data:
+  pgdata:
+  uploads:
