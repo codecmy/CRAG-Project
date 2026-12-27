@@ -62,7 +62,6 @@ export interface ChatMessage {
   content: string
   trace?: Trace
   runId?: string
-  langsmithRunUrl?: string | null
   latencyMs?: number
   error?: { error: string; message: string; retry_after?: number }
 }

@@ -1,4 +1,5 @@
-"""Compile the Corrective RAG StateGraph with Postgres checkpointing and LangSmith instrumentation."""
+"""Compile the Corrective RAG StateGraph with Postgres checkpointing."""
+
 
 from __future__ import annotations
 
@@ -40,5 +41,4 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> Any:
     g.add_edge("generate", END)
 
     # LangGraph 0.3 emits LangChain callbacks for every node/chat model invocation;
-    # with LANGCHAIN_TRACING_V2=true these are recorded as nested LangSmith runs.
     return g.compile(checkpointer=checkpointer, name="corrective_rag")

@@ -20,7 +20,7 @@ from app.db.history import append_messages, ensure_conversation
 from app.db.models import Conversation, Message, QueryRun, User as UserRow
 from app.db.postgres import SessionLocal, get_session
 from app.rag.graph import build_graph
-from app.rag.observability import LangSmithRunCollector, build_trace
+from app.rag.observability import build_trace
 from app.rag.state import CRAGState
 from app.rate_limit.budgets import BudgetExceeded
 from app.rate_limit.limiter import RateLimitExceeded, client_ip, limiter, rate_limit_http_exception
@@ -56,7 +56,7 @@ def _initial_state(payload: ChatRequest, user: ClerkIdentity, conversation_id: s
     )
 
 
-def _run_config(conversation_id: str, user: ClerkIdentity, run_id: str, collector: LangSmithRunCollector) -> dict[str, Any]:
+def _run_config(conversation_id: str, user: ClerkIdentity, run_id: str) -> dict[str, Any]:
     return {
         "configurable": {"thread_id": conversation_id},
         "metadata": {
@@ -66,7 +66,6 @@ def _run_config(conversation_id: str, user: ClerkIdentity, run_id: str, collecto
             "app_env": settings.app_env,
         },
         "tags": ["crag", settings.app_env],
-        "callbacks": [collector],
     }
 
 
@@ -84,7 +83,6 @@ async def _persist_run(
     question: str,
     answer: str,
     state: CRAGState,
-    collector: LangSmithRunCollector,
     latency_ms: int,
 ) -> dict[str, Any]:
     trace = build_trace(state)
@@ -106,8 +104,6 @@ async def _persist_run(
                 latency_ms=latency_ms,
                 groq_calls=int(budget.get("groq_calls", 0)),
                 tokens_estimate=int(budget.get("tokens_estimate", 0)),
-                langsmith_run_id=collector.run_id,
-                langsmith_run_url=collector.run_url,
             )
         )
         await append_messages(
@@ -118,14 +114,13 @@ async def _persist_run(
         "thread_id": conversation_id,
         "answer": answer,
         "trace": trace,
-        "langsmith_run_url": collector.run_url,
         "latency_ms": latency_ms,
     }
 
 
 async def _prepare(
     payload: ChatRequest, request: Request, user: ClerkIdentity
-) -> tuple[str, str, float, CRAGState, LangSmithRunCollector, dict[str, Any]]:
+) -> tuple[str, str, float, CRAGState, dict[str, Any]]:
     try:
         await limiter.enforce_request(user.user_id, client_ip(request), kind="query")
     except RateLimitExceeded as exc:
@@ -137,10 +132,9 @@ async def _prepare(
         conv = await ensure_conversation(session, user.user_id, payload.thread_id)
         conversation_id = conv.id
 
-    collector = LangSmithRunCollector()
     state = _initial_state(payload, user, conversation_id, run_id)
-    config = _run_config(conversation_id, user, run_id, collector)
-    return conversation_id, run_id, time.monotonic(), state, collector, config
+    config = _run_config(conversation_id, user, run_id)
+    return conversation_id, run_id, time.monotonic(), state, config
 
 
 @router.post("/chat/stream")
@@ -149,7 +143,7 @@ async def chat_stream(
     request: Request,
     user: ClerkIdentity = Depends(get_current_user),
 ) -> StreamingResponse:
-    conversation_id, run_id, started, initial, collector, config = await _prepare(
+    conversation_id, run_id, started, initial, config = await _prepare(
         payload, request, user
     )
     graph = build_graph(request.app.state.checkpointer)
@@ -220,7 +214,6 @@ async def chat_stream(
             question=payload.question.strip(),
             answer=answer,
             state=current,
-            collector=collector,
             latency_ms=latency_ms,
         )
         if error_event is not None:
@@ -244,7 +237,7 @@ async def chat(
     request: Request,
     user: ClerkIdentity = Depends(get_current_user),
 ) -> ChatResponse:
-    conversation_id, run_id, started, initial, collector, config = await _prepare(
+    conversation_id, run_id, started, initial, config = await _prepare(
         payload, request, user
     )
     graph = build_graph(request.app.state.checkpointer)
@@ -263,7 +256,6 @@ async def chat(
         question=payload.question.strip(),
         answer=final.get("answer", ""),
         state=final,
-        collector=collector,
         latency_ms=int((time.monotonic() - started) * 1000),
     )
     return ChatResponse(**result)

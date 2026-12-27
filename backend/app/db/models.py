@@ -94,6 +94,4 @@ class QueryRun(Base):
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     groq_calls: Mapped[int] = mapped_column(Integer, default=0)
     tokens_estimate: Mapped[int] = mapped_column(Integer, default=0)
-    langsmith_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    langsmith_run_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

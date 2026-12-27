@@ -1,8 +1,53 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Space+Grotesk:wght@500;600;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+:root {
+  --ink: #f7f8fb;
+  --paper: #ffffff;
+  --muted: #f1f5f9;
+  --edge: #e6e8ee;
+  --text: #18212b;
+  --subtle: #64748b;
+  --brand: #0f766e;
+  --brand-soft: #ecfdf7;
+  --good: #059669;
+  --warn: #d97706;
+  --bad: #dc2626;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  color: var(--text);
+  background:
+    radial-gradient(1200px 500px at 10% -10%, #eaf8f4 0%, transparent 60%),
+    linear-gradient(180deg, #fbfcfe 0%, #f3f6f9 100%);
+  font-family: 'DM Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, .font-display { font-family: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif; letter-spacing: -0.02em; }
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #2b3d5c; border-radius: 4px; }
-.prose pre { overflow-x: auto; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d6dbe5; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: #b9c2d2; }
+
+.prose { color: #334155; line-height: 1.7; }
+.prose p { margin: 0.6em 0; }
+.prose p:first-child { margin-top: 0; }
+.prose p:last-child { margin-bottom: 0; }
+.prose ul, .prose ol { margin: 0.6em 0; padding-left: 1.25em; }
+.prose li { margin: 0.25em 0; }
+.prose code { background: #f1f5f9; padding: 0.1em 0.35em; border-radius: 6px; font-size: 0.9em; }
+.prose pre { background: #f8fafc; border: 1px solid #e6e8ee; padding: 0.9rem; border-radius: 12px; overflow-x: auto; }
+.prose pre code { background: transparent; padding: 0; }
+.prose a { color: #0f766e; text-decoration: underline; text-underline-offset: 2px; }
+.prose strong { color: #0f172a; }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.fade-up { animation: fadeUp .28s ease-out; }

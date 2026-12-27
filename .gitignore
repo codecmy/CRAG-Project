@@ -1,5 +1,7 @@
 .env
 .env.local
+.env.*
+!.env.example
 **/.env
 **/.venv
 __pycache__/
@@ -12,6 +14,9 @@ cdk.out/
 cdk.context.json
 .idea/
 .vscode/
+.DS_Store
+Thumbs.db
+*.log
 backend/uploads/
 *.tsbuildinfo
 /*.pdf

@@ -40,7 +40,6 @@ class CragServiceStack(Stack):
         uploads_bucket: s3.IBucket,
         groq_secret: secretsmanager.ISecret,
         tavily_secret: secretsmanager.ISecret,
-        langsmith_secret: secretsmanager.ISecret,
         clerk_secret: secretsmanager.ISecret,
         clerk_publishable_key: str = "",
         **kwargs,
@@ -92,7 +91,7 @@ class CragServiceStack(Stack):
         )
         uploads_bucket.grant_read_write(backend_task.task_role)
         qdrant_efs.grant_root_access(backend_task.task_role)
-        for secret in (groq_secret, tavily_secret, langsmith_secret, clerk_secret):
+        for secret in (groq_secret, tavily_secret, clerk_secret):
             secret.grant_read(backend_task.task_role)
 
         def shared_environment() -> dict[str, str]:
@@ -116,8 +115,6 @@ class CragServiceStack(Stack):
                 "RATE_GLOBAL_GROQ_PER_MINUTE": "16",
                 "RATE_GLOBAL_GROQ_MAIN_PER_MINUTE": "8",
                 "RATE_GLOBAL_GROQ_FAST_PER_MINUTE": "9",
-                "LANGCHAIN_TRACING_V2": "true",
-                "LANGCHAIN_PROJECT": f"crag-{deploy_env}",
             }
 
         def postgres_secrets() -> dict[str, ecs.Secret]:
@@ -150,7 +147,6 @@ class CragServiceStack(Stack):
                 **postgres_secrets(),
                 "GROQ_API_KEY": ecs.Secret.from_secrets_manager(groq_secret),
                 "TAVILY_API_KEY": ecs.Secret.from_secrets_manager(tavily_secret),
-                "LANGCHAIN_API_KEY": ecs.Secret.from_secrets_manager(langsmith_secret),
                 "CLERK_SECRET_KEY": ecs.Secret.from_secrets_manager(clerk_secret),
             },
         )

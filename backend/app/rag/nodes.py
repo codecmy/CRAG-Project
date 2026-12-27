@@ -52,10 +52,44 @@ async def _call_groq(
         return await chain.ainvoke(retry_payload, config={"tags": [f"crag:{kind}", "crag:retry"]})
 
 
+_QUERY_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
+        "which", "does", "did", "are", "was", "were", "how", "why", "who", "can",
+        "you", "your", "about", "into", "have", "has", "been", "they", "their",
+    }
+)
+
+
 def decompose_to_sentences(text: str) -> list[str]:
     text = re.sub(r"\s+", " ", text).strip()
     sentences = re.split(r"(?<=[.!?])\s+", text)
     return [s.strip() for s in sentences if len(s.strip()) > 20]
+
+
+def _query_terms(question: str) -> set[str]:
+    return {
+        word
+        for word in re.findall(r"[a-z0-9]+", question.lower())
+        if len(word) > 2 and word not in _QUERY_STOPWORDS
+    }
+
+
+def _order_docs_by_score(state: CRAGState, docs: list[Document]) -> list[Document]:
+    """Put the highest-scoring evidence first so strict filter budgets never starve it."""
+    retrieved = state.get("docs", [])
+    score_by_content: dict[str, float] = {}
+    for item in state.get("doc_scores", []):
+        if not isinstance(item, dict) or "index" not in item:
+            continue
+        idx = item["index"]
+        if isinstance(idx, int) and 0 <= idx < len(retrieved):
+            score_by_content[retrieved[idx].page_content] = float(item.get("score", 0.0))
+    return sorted(docs, key=lambda d: score_by_content.get(d.page_content, 0.0), reverse=True)
+
+
+def _strip_priority(sentence: str, terms: set[str]) -> int:
+    return len(set(re.findall(r"[a-z0-9]+", sentence.lower())) & terms)
 
 
 async def retrieve_node(state: CRAGState) -> dict[str, Any]:
@@ -227,12 +261,26 @@ async def refine(state: CRAGState) -> dict[str, Any]:
     else:  # AMBIGUOUS => internal + web
         docs_to_use = state.get("good_docs", []) + state.get("web_docs", [])
 
+    docs_to_use = _order_docs_by_score(state, docs_to_use)
     context = "\n\n".join(d.page_content for d in docs_to_use).strip()
     strips = decompose_to_sentences(context)[: settings.max_strips_per_refine]
+    terms = _query_terms(q)
+    # When strips outnumber the filter-call budget, judge the most query-relevant
+    # sentences first instead of blindly consuming the cap on the first chunk.
+    judge_order = sorted(
+        range(len(strips)),
+        key=lambda i: (-_strip_priority(strips[i], terms), i),
+    )[: settings.max_filter_calls]
+    if len(strips) > len(judge_order):
+        _note_once(
+            budget,
+            "filter cap",
+            f"judged top {len(judge_order)} of {len(strips)} sentences by query relevance",
+        )
     chains = get_chains()
     sem = asyncio.Semaphore(8)
 
-    async def judge(idx: int, sentence: str) -> tuple[int, bool] | None:
+    async def judge(idx: int) -> tuple[int, bool] | None:
         async with sem:
             try:
                 budget.check_filter()
@@ -246,7 +294,7 @@ async def refine(state: CRAGState) -> dict[str, Any]:
             try:
                 out = await _call_groq(
                     chains["filter"],
-                    {"question": q, "sentence": sentence},
+                    {"question": q, "sentence": strips[idx]},
                     budget,
                     "filter",
                     tokens=200,
@@ -261,11 +309,28 @@ async def refine(state: CRAGState) -> dict[str, Any]:
                 return None
             return (idx, bool(out.keep))
 
-    judged = await asyncio.gather(*(judge(i, s) for i, s in enumerate(strips)))
+    judged = await asyncio.gather(*(judge(i) for i in judge_order))
     keep_set = {item[0] for item in judged if item is not None and item[1]}
     kept = [s for i, s in enumerate(strips) if i in keep_set]
-    refined_context = "\n".join(kept).strip()[: settings.max_context_chars]
 
+    if not kept and docs_to_use:
+        # Never answer "I don't know." when a >= 0.7 chunk exists but the
+        # sentence filter rejected or ran out of budget before reaching it.
+        fallback = docs_to_use[0].page_content.strip()
+        _note_once(
+            budget,
+            "filter fallback",
+            "filter fallback: sentence filter kept no strips; using top-scored source chunk verbatim",
+        )
+        return {
+            "strips": strips,
+            "kept_strips": [],
+            "refined_context": fallback[: settings.max_context_chars],
+            "budget": budget.to_dict(),
+            "status": f"Refined {len(strips)} sentences -> kept 0; used top-scored source chunk",
+        }
+
+    refined_context = "\n".join(kept).strip()[: settings.max_context_chars]
     return {
         "strips": strips,
         "kept_strips": kept,

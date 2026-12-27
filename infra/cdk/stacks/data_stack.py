@@ -121,7 +121,6 @@ class CragDataStack(Stack):
 
         self.groq_secret = external_secret("GroqKey", "GROQ_API_KEY (populate after deploy)")
         self.tavily_secret = external_secret("TavilyKey", "TAVILY_API_KEY (populate after deploy)")
-        self.langsmith_secret = external_secret("LangSmithKey", "LANGCHAIN_API_KEY")
         self.clerk_secret = external_secret("ClerkSecretKey", "CLERK_SECRET_KEY")
 
         CfnOutput(self, "PostgresEndpoint", value=self.postgres.db_instance_endpoint_address)

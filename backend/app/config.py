@@ -110,11 +110,6 @@ class Settings(BaseSettings):
     rate_global_tokens_per_minute: int = 60_000
     rate_limit_enabled: bool = True
 
-    # LangSmith
-    langchain_tracing_v2: bool = False
-    langchain_api_key: str = ""
-    langchain_project: str = "crag-dev"
-
     @property
     def async_postgres_url(self) -> str:
         """asyncpg URL for SQLAlchemy; built from discrete parts when no full URL is set."""
@@ -160,18 +155,16 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    # Mirror LangChain's standard environment variables so tracing works out of the box.
-    import os
+    return Settings()
 
-    s = Settings()
-    if s.langchain_tracing_v2:
-        os.environ["LANGCHAIN_TRACING_V2"] = "true"
-        os.environ["LANGCHAIN_PROJECT"] = s.langchain_project
-        # Ensure callback context is flushed before request completion so run URLs are captured.
-        os.environ["LANGCHAIN_CALLBACKS_BACKGROUND"] = "false"
-        if s.langchain_api_key:
-            os.environ["LANGCHAIN_API_KEY"] = s.langchain_api_key
-    return s
+
+def configure_runtime() -> None:
+    """Runtime hook placeholder (kept for backward-compatible startup import)."""
+    return None
+
+def configure_langsmith() -> None:
+    """Backward-compatible alias; tracing is disabled."""
+    return configure_runtime()
 
 
 settings = get_settings()

@@ -50,14 +50,12 @@ def api_app(monkeypatch):
         from uuid import uuid4
 
         from app.rag.state import CRAGState
-        from app.rag.observability import LangSmithRunCollector
 
         return (
             "thread_test",
             str(uuid4()),
             time.monotonic(),
             CRAGState(question=payload.question, user_id=user.user_id, conversation_id="thread_test"),
-            LangSmithRunCollector(),
             {"configurable": {"thread_id": "thread_test"}},
         )
 
@@ -71,7 +69,6 @@ def api_app(monkeypatch):
                 "reason": "At least one chunk scored > 0.7.",
                 "doc_scores": kwargs["state"].get("doc_scores", []),
             },
-            "langsmith_run_url": None,
             "latency_ms": 12,
         }
 

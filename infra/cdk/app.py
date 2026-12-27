@@ -45,7 +45,6 @@ CragServiceStack(
     uploads_bucket=data.uploads_bucket,
     groq_secret=data.groq_secret,
     tavily_secret=data.tavily_secret,
-    langsmith_secret=data.langsmith_secret,
     clerk_secret=data.clerk_secret,
     clerk_publishable_key=clerk_publishable_key,
 )

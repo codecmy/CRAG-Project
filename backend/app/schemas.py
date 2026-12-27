@@ -22,7 +22,6 @@ class ChatResponse(BaseModel):
     thread_id: str
     run_id: str
     trace: dict[str, Any]
-    langsmith_run_url: str | None = None
     latency_ms: int = 0
 
 
@@ -62,5 +61,4 @@ class RunOut(ORMOut):
     latency_ms: int
     groq_calls: int
     tokens_estimate: int
-    langsmith_run_url: str | None = None
     created_at: datetime

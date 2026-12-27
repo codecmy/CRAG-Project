@@ -1,114 +1,116 @@
-import { Activity, ExternalLink, Globe, Layers } from 'lucide-react'
+import { BookOpen, CheckCircle2, Globe, Search, Sparkles } from 'lucide-react'
 import type { Trace } from '../types'
 
 interface Props {
   trace: Trace | null
-  langsmithUrl?: string | null
 }
 
-const badge = (verdict: string) =>
-  verdict === 'CORRECT'
-    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-    : verdict === 'INCORRECT'
-      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+function verdictMeta(v?: string) {
+  if (v === 'CORRECT') return { label: 'Grounded in your documents', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200', bar: 'bg-emerald-500' }
+  if (v === 'INCORRECT') return { label: 'Documents missed — used web', cls: 'text-rose-700 bg-rose-50 border-rose-200', bar: 'bg-rose-400' }
+  if (v === 'AMBIGUOUS') return { label: 'Mixed evidence', cls: 'text-amber-700 bg-amber-50 border-amber-200', bar: 'bg-amber-400' }
+  return { label: 'Waiting for a question', cls: 'text-slate-600 bg-slate-50 border-slate-200', bar: 'bg-slate-300' }
+}
 
-export default function TracePanel({ trace, langsmithUrl }: Props) {
+export default function TracePanel({ trace }: Props) {
+  const v = verdictMeta(trace?.verdict)
+  const kept = trace?.kept_strips?.length || 0
+  const total = trace?.strips_total || 0
+  const notes = trace?.budget?.notes || []
+
   return (
-    <aside className="hidden h-full w-96 shrink-0 flex-col border-l border-edge bg-panel lg:flex">
-      <div className="flex items-center justify-between border-b border-edge px-4 py-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Activity size={16} className="text-sky-400" /> CRAG Trace
+    <aside className="hidden h-full w-[340px] shrink-0 flex-col border-l border-edge bg-[#fbfcfd] xl:flex">
+      <div className="border-b border-edge px-5 py-4">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brandSoft text-brand">
+            <Search size={14} />
+          </div>
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-900">Answer evidence</h2>
+            <p className="text-[11px] text-subtle">How this answer was checked</p>
+          </div>
         </div>
-        {langsmithUrl && (
-          <a
-            href={langsmithUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1 text-[11px] text-sky-300 hover:underline"
-          >
-            LangSmith <ExternalLink size={11} />
-          </a>
-        )}
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4 text-xs">
+      <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {!trace ? (
-          <p className="text-slate-500">
-            Run a query to inspect retrieval verdicts, relevance scores, query rewriting,
-            sentence-level filtering, and budget usage.
-          </p>
+          <div className="rounded-xl border border-dashed border-edge bg-white px-4 py-8 text-center">
+            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+              <Sparkles size={18} />
+            </div>
+            <p className="text-sm font-medium text-slate-700">No answer yet</p>
+            <p className="mt-1 text-xs leading-relaxed text-subtle">
+              Ask a question and you&apos;ll see which sources were used and how confident the answer was.
+            </p>
+          </div>
         ) : (
           <>
-            <div className="rounded-lg border border-edge bg-ink p-3">
+            <div className="rounded-xl border border-edge bg-white p-4 shadow-[0_1px_1px_rgba(15,23,42,.02)]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">Result</p>
+              <div className={`mt-2 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${v.cls}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${v.bar}`} />
+                {v.label}
+              </div>
+              {trace.reason && <p className="mt-3 text-sm leading-relaxed text-slate-600">{trace.reason}</p>}
+            </div>
+
+            <div className="rounded-xl border border-edge bg-white p-4 shadow-[0_1px_1px_rgba(15,23,42,.02)]">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] uppercase tracking-wider text-slate-400">Verdict</span>
-                {trace.verdict && (
-                  <span className={`rounded border px-2 py-0.5 font-semibold ${badge(trace.verdict)}`}>
-                    {trace.verdict}
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  <BookOpen size={14} className="text-slate-400" />
+                  <p className="text-sm font-medium text-slate-800">Document matches</p>
+                </div>
+                <span className="text-[11px] text-subtle">{trace.doc_scores?.length || 0} checked</span>
               </div>
-              <p className="mt-2 text-slate-300">{trace.reason}</p>
-              {trace.thresholds && (
-                <p className="mt-1 text-slate-500">
-                  Thresholds: upper &gt; {trace.thresholds.upper}, lower &lt;{' '}
-                  {trace.thresholds.lower}
-                </p>
-              )}
-              {trace.status && <p className="mt-2 text-sky-300">{trace.status}</p>}
-            </div>
-
-            <div>
-              <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-300">
-                <Layers size={14} /> Document relevance ({trace.doc_scores?.length || 0})
-              </div>
-              <div className="space-y-2">
-                {trace.doc_scores?.map((d) => (
-                  <div key={d.index} className="rounded border border-edge bg-ink p-2">
-                    <div className="flex items-center justify-between">
-                      <span className="truncate text-slate-300">
-                        {d.source}{d.page !== null && d.page !== undefined ? ` · p.${d.page + 1}` : ''}
-                      </span>
-                      <span
-                        className={`font-mono font-semibold ${
-                          d.kept ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {d.score.toFixed(2)}
-                      </span>
+              <div className="mt-3 space-y-3">
+                {(trace.doc_scores || []).map((d) => {
+                  const pct = Math.round(Math.max(0, Math.min(1, d.score)) * 100)
+                  const good = d.score >= 0.7
+                  const ok = d.score >= 0.3
+                  return (
+                    <div key={d.index}>
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="min-w-0 truncate text-slate-600" title={d.source}>
+                          {d.source}{d.page !== null && d.page !== undefined ? ` · p.${d.page + 1}` : ''}
+                        </span>
+                        <span className={`shrink-0 font-medium ${good ? 'text-emerald-700' : ok ? 'text-amber-700' : 'text-slate-400'}`}>
+                          {good ? 'Strong' : ok ? 'Partial' : 'Weak'}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full ${good ? 'bg-emerald-500' : ok ? 'bg-amber-400' : 'bg-slate-300'}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-slate-800">
-                      <div
-                        className={`h-full ${d.kept ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                        style={{ width: `${Math.round(d.score * 100)}%` }}
-                      />
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-500">{d.reason}</p>
-                  </div>
-                ))}
-                {!trace.doc_scores?.length && <p className="text-slate-500">No chunks scored.</p>}
+                  )
+                })}
+                {!trace.doc_scores?.length && <p className="text-xs text-subtle">No document passages were checked.</p>}
               </div>
             </div>
 
-            {(trace.web_query || trace.web_sources?.length) && (
-              <div>
-                <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-300">
-                  <Globe size={14} /> Web refinement
+            {(trace.web_query || (trace.web_sources?.length || 0) > 0) && (
+              <div className="rounded-xl border border-edge bg-white p-4 shadow-[0_1px_1px_rgba(15,23,42,.02)]">
+                <div className="flex items-center gap-2">
+                  <Globe size={14} className="text-slate-400" />
+                  <p className="text-sm font-medium text-slate-800">Web check</p>
                 </div>
                 {trace.web_query && (
-                  <p className="rounded border border-edge bg-ink p-2 text-slate-300">
-                    Rewritten query: <span className="text-sky-300">{trace.web_query}</span>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                    <span className="text-subtle">Looked up: </span>
+                    <span className="font-medium text-slate-700">{trace.web_query}</span>
                   </p>
                 )}
-                <ul className="mt-2 space-y-1">
-                  {trace.web_sources?.map((s, i) => (
+                <ul className="mt-3 space-y-2">
+                  {(trace.web_sources || []).map((s, i) => (
                     <li key={i}>
                       <a
                         href={s.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-sky-300 hover:underline"
+                        className="block truncate text-xs text-brand hover:underline"
+                        title={s.title || s.url}
                       >
                         {s.title || s.url}
                       </a>
@@ -118,49 +120,24 @@ export default function TracePanel({ trace, langsmithUrl }: Props) {
               </div>
             )}
 
-            <div>
-              <div className="mb-2 font-semibold text-slate-300">
-                Sentence refinement ({trace.kept_strips?.length || 0} / {trace.strips_total || 0} kept)
+            <div className="rounded-xl border border-edge bg-white p-4 shadow-[0_1px_1px_rgba(15,23,42,.02)]">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-slate-400" />
+                <p className="text-sm font-medium text-slate-800">Evidence used</p>
               </div>
-              <ul className="space-y-1.5">
-                {trace.kept_strips?.map((s, i) => (
-                  <li key={i} className="rounded border border-emerald-500/20 bg-emerald-500/5 p-2 text-slate-300">
-                    {s}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {trace.budget && (
-              <div className="rounded-lg border border-edge bg-ink p-3">
-                <div className="mb-1 font-semibold text-slate-300">Execution budget</div>
-                <div className="grid grid-cols-2 gap-y-1 text-slate-400">
-                  <span>Groq calls</span>
-                  <span className="text-right font-mono text-slate-200">
-                    {trace.budget.groq_calls ?? 0}
-                  </span>
-                  <span>Doc evals</span>
-                  <span className="text-right font-mono text-slate-200">
-                    {trace.budget.doc_eval_calls ?? 0}
-                  </span>
-                  <span>Sentence filters</span>
-                  <span className="text-right font-mono text-slate-200">
-                    {trace.budget.filter_calls ?? 0}
-                  </span>
-                  <span>Est. tokens</span>
-                  <span className="text-right font-mono text-slate-200">
-                    {trace.budget.tokens_estimate ?? 0}
-                  </span>
+              <p className="mt-2 text-2xl font-semibold text-slate-900">
+                {kept}
+                <span className="ml-1 text-sm font-normal text-subtle">/ {total} useful pieces</span>
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-subtle">
+                The answer was built from the most relevant pieces of evidence.
+              </p>
+              {notes.length > 0 && (
+                <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+                  Some evidence was limited by safety/quality checks; the strongest available source was used.
                 </div>
-                {trace.budget.notes?.length ? (
-                  <ul className="mt-2 space-y-0.5 text-[11px] text-amber-300">
-                    {trace.budget.notes.map((n, i) => (
-                      <li key={i}>{n}</li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            )}
+              )}
+            </div>
           </>
         )}
       </div>

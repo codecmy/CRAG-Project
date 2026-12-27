@@ -99,8 +99,11 @@ async def test_refine_skips_strip_when_retry_also_fails():
     assert chain.ainvoke.await_count == 2
     assert out["strips"] == ["This sentence is long enough to be a refine strip."]
     assert out["kept_strips"] == []
-    assert out["refined_context"] == ""
+    # With evidence present, a failed filter falls back to the source chunk
+    # instead of forcing generate() into a false "I don't know."
+    assert out["refined_context"] == "This sentence is long enough to be a refine strip."
     assert any("filter parse failed" in n for n in out["budget"]["notes"])
+    assert any("top-scored source chunk" in n for n in out["budget"]["notes"])
 
 
 @pytest.mark.asyncio
