@@ -334,6 +334,13 @@ frontend/
   src/lib/api.ts         SSE parser, Clerk bearer injection, document status API
   Dockerfile             Vite build + nginx (compose & ECS templates)
 infra/cdk/stacks/        network, data, service stacks (backend + worker + frontend)
+infra/architecture.eraser Eraser.io diagram-as-code source
 docker-compose.yml       local full stack (5 services incl. worker and pgvector/pg16)
 .env.example             all tunables
 ```
+
+## AWS Cloud Architecture
+
+![Corrective RAG (CRAG) — AWS Architecture (ap-south-1)](./Corrective%20RAG%20%28CRAG%29%20%E2%80%94%20AWS%20Architecture%20ap-south-1.png)
+
+Source diagram-as-code for [eraser.io](https://www.eraser.io): [infra/architecture.eraser](./infra/architecture.eraser).

@@ -1,0 +1,83 @@
+title Corrective RAG (CRAG) — AWS Architecture (ap-south-1)
+direction right
+
+// External Clients & Third-Party SaaS
+User [icon: user, label: "Browser User (React SPA)"]
+Clerk [icon: lock, label: "Clerk Core 3 (JWKS / RS256 Auth)"]
+
+ExternalAPIs [label: "External AI & Observability APIs", color: purple] {
+  Groq [icon: cpu, label: "Groq API\n(gpt-oss-120b / gpt-oss-20b)"]
+  Tavily [icon: search, label: "Tavily Search\n(Web Fallback)"]
+  LangSmith [icon: activity, label: "LangSmith\n(Project: crag-dev / crag-prod)"]
+}
+
+// AWS Account
+AWS [icon: aws, label: "AWS Account (ap-south-1)", color: orange] {
+
+  // Regional Managed Services
+  ECR [icon: aws-elastic-container-registry, label: "Amazon ECR\ncrag/backend-env | crag/frontend-env"]
+  UploadsS3 [icon: aws-simple-storage-service, label: "Amazon S3 (CragUploads)\nEncrypted PDFs | IA after 90d"]
+  Secrets [icon: aws-secrets-manager, label: "Secrets Manager\nGROQ, TAVILY, CLERK, LANGSMITH\n+ RDS Credentials"]
+  CloudWatch [icon: aws-cloudwatch, label: "CloudWatch\nLogs, Container Insights v2,\n5xx / RateLimit / Ingest Alarms"]
+
+  // VPC (CragNetworkStack)
+  VPC [icon: aws-vpc, label: "CragVpc (2 AZs)", color: blue] {
+
+    PublicSubnets [label: "Public Subnets (/24 x 2)", color: green] {
+      ALB [icon: aws-elastic-load-balancing, label: "Application Load Balancer\nHTTP :80 | 10m idle timeout\n/api/* -> Backend | /* -> Frontend"]
+      NAT [icon: aws-nat-gateway, label: "NAT Gateway\n(1 in dev, 2 in prod)"]
+    }
+
+    PrivateSubnets [label: "Private Subnets w/ Egress (/24 x 2) — ECS Fargate (crag-env)", color: orange] {
+      CloudMap [icon: aws-cloud-map, label: "Cloud Map\nbackend.crag-env.local"]
+      Frontend [icon: aws-fargate, label: "Frontend Service\nnginx :80 | React + Vite SPA\n0.25 vCPU / 0.5 GB"]
+      Backend [icon: aws-fargate, label: "Backend Service\nFastAPI + LangGraph CRAG :8000\n0.5 vCPU / 1 GB (dev) | Autoscale 2-6"]
+      Worker [icon: aws-fargate, label: "Ingestion Worker\npython -m app.worker\nfastembed BGE-small (384-dim)"]
+    }
+
+    IsolatedSubnets [label: "Isolated Subnets (/24 x 2) — Data Tier", color: teal] {
+      RDS [icon: aws-rds, label: "RDS PostgreSQL 16.13\ndb.t4g.micro (dev) / small Multi-AZ (prod)\nApp tables + pgvector HNSW + Checkpoints"]
+      Redis [icon: aws-elasticache, label: "ElastiCache Redis 7.1\ncache.t4g.micro\nRate-Limit Lua + crag:ingest:queue"]
+    }
+  }
+}
+
+// Inbound Traffic & Auth
+User <> Clerk: Sign in (Session JWT)
+User > ALB: HTTP :80 / SSE Stream\n(Authorization: Bearer JWT)
+ALB > Frontend: Default /* (:80)
+ALB > Backend: /api/* (:8000)
+Frontend > CloudMap: Resolve backend
+CloudMap > Backend: Proxy /api/ (:8000)
+
+// Data Layer Interactions
+Backend > RDS: App state, pgvector search,\nLangGraph checkpoints (:5432)
+Backend <> Redis: Rate limits (Lua) &\nenqueue ingest jobs (:6379)
+Backend > UploadsS3: Upload / delete PDFs
+
+Worker <> Redis: BLPOP crag:ingest:queue\n& job lock (:6379)
+Worker > UploadsS3: Download PDF / cleanup
+Worker > RDS: Insert document_chunks\n& update status (:5432)
+
+// Egress via NAT Gateway to External Services
+Backend > NAT: Outbound HTTPS
+NAT > Clerk: Verify JWT (JWKS)
+NAT > Groq: LLM inference & JSON grading
+NAT > Tavily: Web search fallback
+NAT > LangSmith: Flush traces (sync)
+Worker > NAT: Outbound HTTPS
+NAT > LangSmith: Optional traces
+
+// Platform / Ops Wiring
+ECR --> Frontend: Pull image
+ECR --> Backend: Pull image
+ECR --> Worker: Pull shared backend image
+Secrets --> Backend: Inject env secrets
+Secrets --> Worker: Inject DB + LangSmith secrets
+Backend --> CloudWatch: Logs & RateLimit metrics
+Worker --> CloudWatch: Logs & IngestionFailed metrics
+Frontend --> CloudWatch: nginx logs
+ALB --> CloudWatch: Target 5XX metrics
+
+// Note: Legacy QdrantEfs (CragDataStack) and QdrantSg (CragNetworkStack)
+// remain in CDK for backward compatibility but are unused after migrating to pgvector.
