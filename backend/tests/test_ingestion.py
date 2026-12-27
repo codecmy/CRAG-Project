@@ -92,24 +92,31 @@ def test_empty_owner_is_rejected_everywhere(bad):
 def test_add_documents_clears_previous_points_before_upsert(monkeypatch):
     deleted = []
     stored = []
+    session = MagicMock()
+    session.add_all.side_effect = lambda rows: stored.append(rows)
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
     monkeypatch.setattr(
         "app.rag.vectorstore.delete_document",
         lambda owner, doc_id: deleted.append((owner, doc_id)),
     )
     monkeypatch.setattr(
-        "app.rag.vectorstore.get_vectorstore",
-        lambda: MagicMock(add_documents=lambda chunks: stored.append(chunks)),
+        "app.rag.vectorstore.get_embeddings",
+        lambda: MagicMock(embed_documents=lambda texts: [[0.1] * settings.embedding_dimension for _ in texts]),
     )
+    monkeypatch.setattr("app.rag.vectorstore._sync_session", lambda: session_cm)
     chunks = [Document(page_content="hello", metadata={"page": 1})]
     add_documents("user-b", "doc-9", "book.pdf", chunks)
     assert deleted == [("user-b", "doc-9")]
-    assert stored[0][0].metadata == {
+    assert stored[0][0].metadata_ == {
         "page": 1,
         "owner_id": "user-b",
         "document_id": "doc-9",
         "source": "book.pdf",
         "chunk_index": 0,
     }
+    assert len(stored[0][0].embedding) == settings.embedding_dimension
+    assert session.commit.called
 
 
 # --------------------------- S3 temp files ---------------------------
@@ -191,10 +198,10 @@ async def test_worker_process_job_success_and_failure(monkeypatch):
     monkeypatch.setattr(worker, "local_path", lambda key: "/tmp/crag-uploads/job.pdf")
     monkeypatch.setattr(worker, "cleanup_local_path", lambda path: None)
     monkeypatch.setattr(worker, "ingest_pdf", lambda *a: 7)
-    removed_qdrant = []
+    removed_chunks = []
     deleted_objects = []
     monkeypatch.setattr(
-        worker, "delete_document", lambda owner, doc_id: removed_qdrant.append((owner, doc_id))
+        worker, "delete_document", lambda owner, doc_id: removed_chunks.append((owner, doc_id))
     )
     monkeypatch.setattr(
         worker, "delete_object", AsyncMock(side_effect=lambda k: deleted_objects.append(k))
@@ -211,7 +218,7 @@ async def test_worker_process_job_success_and_failure(monkeypatch):
     assert row.chunk_count == 7
     assert session.commit.await_count == 1
     release.assert_awaited_once_with("doc-1")
-    assert removed_qdrant == []
+    assert removed_chunks == []
 
     def _boom(*a):
         raise RuntimeError("corrupt pdf")
@@ -221,5 +228,5 @@ async def test_worker_process_job_success_and_failure(monkeypatch):
     await worker.process_job(job)
     assert row.status == "failed"
     assert "corrupt pdf" in row.error
-    assert removed_qdrant == [("user-a", "doc-1")]
+    assert removed_chunks == [("user-a", "doc-1")]
     assert deleted_objects == ["user-a/doc-1/notes.pdf"]

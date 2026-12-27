@@ -101,7 +101,7 @@ async def retrieve_node(state: CRAGState) -> dict[str, Any]:
     return {
         "docs": docs[:k],
         "budget": budget.to_dict(),
-        "status": f"Retrieved {len(docs[:k])} chunks from Qdrant",
+        "status": f"Retrieved {len(docs[:k])} chunks from Postgres pgvector",
     }
 
 

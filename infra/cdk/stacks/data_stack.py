@@ -36,7 +36,7 @@ class CragDataStack(Stack):
             self,
             "CragPostgres",
             engine=rds.DatabaseInstanceEngine.postgres(
-                version=rds.PostgresEngineVersion.VER_16_4
+                version=rds.PostgresEngineVersion.VER_16_13
             ),
             instance_type=ec2.InstanceType.of(
                 ec2.InstanceClass.BURSTABLE4_GRAVITON,

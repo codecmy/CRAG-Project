@@ -1,17 +1,15 @@
-"""ECS Fargate services (backend, frontend, Qdrant), ALB routing, autoscaling, alarms."""
+"""ECS Fargate services (backend, worker, frontend), ALB routing, autoscaling, alarms."""
 
 from __future__ import annotations
 
 from aws_cdk import (
     CfnOutput,
     Duration,
-    RemovalPolicy,
     Stack,
     aws_cloudwatch as cloudwatch,
     aws_ec2 as ec2,
     aws_ecr as ecr,
     aws_ecs as ecs,
-    aws_efs as efs,
     aws_elasticloadbalancingv2 as elbv2,
     aws_logs as logs,
     aws_s3 as s3,
@@ -31,22 +29,31 @@ class CragServiceStack(Stack):
         alb_sg: ec2.ISecurityGroup,
         backend_sg: ec2.ISecurityGroup,
         frontend_sg: ec2.ISecurityGroup,
-        qdrant_sg: ec2.ISecurityGroup,
-        data_sg: ec2.ISecurityGroup,
         postgres_secret: secretsmanager.ISecret,
         redis_endpoint: str,
-        qdrant_efs: efs.IFileSystem,
-        qdrant_access_point: efs.AccessPoint,
         uploads_bucket: s3.IBucket,
-        groq_secret: secretsmanager.ISecret,
-        tavily_secret: secretsmanager.ISecret,
-        clerk_secret: secretsmanager.ISecret,
         clerk_publishable_key: str = "",
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
         is_prod = deploy_env == "prod"
         private = ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS)
+
+        # Use the API secrets provisioned in Secrets Manager (never modify their values).
+        # The data stack's auto-generated GroqKey/TavilyKey/ClerkSecretKey placeholders are
+        # 32-char random strings, not real credentials.
+        def user_secret(context_name: str, secret_name: str, suffix: str) -> secretsmanager.ISecret:
+            arn = self.node.try_get_context(context_name) or (
+                f"arn:aws:secretsmanager:{self.region}:{self.account}:secret:{secret_name}-{suffix}"
+            )
+            return secretsmanager.Secret.from_secret_complete_arn(
+                self, f"{secret_name}Secret", arn
+            )
+
+        groq_secret = user_secret("groq_secret_arn", "GROQ_API_KEY", "6HeBUM")
+        tavily_secret = user_secret("tavily_secret_arn", "TAVILY_API_KEY", "EPzQ8z")
+        clerk_secret = user_secret("clerk_secret_arn", "CLERK_SECRET_KEY", "poJTce")
+        langsmith_secret = user_secret("langsmith_secret_arn", "LANGSMITH_API_KEY", "Br3f56")
 
         cluster = ecs.Cluster(
             self,
@@ -56,26 +63,11 @@ class CragServiceStack(Stack):
             cluster_name=f"crag-{deploy_env}",
         )
 
-        backend_repo = ecr.Repository(
-            self,
-            "BackendRepo",
-            repository_name=f"crag/backend-{deploy_env}",
-            image_tag_mutability=ecr.TagMutability.MUTABLE,
-            removal_policy=RemovalPolicy.RETAIN,
+        backend_repo = ecr.Repository.from_repository_name(
+            self, "BackendRepo", f"crag/backend-{deploy_env}"
         )
-        frontend_repo = ecr.Repository(
-            self,
-            "FrontendRepo",
-            repository_name=f"crag/frontend-{deploy_env}",
-            image_tag_mutability=ecr.TagMutability.MUTABLE,
-            removal_policy=RemovalPolicy.RETAIN,
-        )
-        qdrant_repo = ecr.Repository(
-            self,
-            "QdrantRepo",
-            repository_name=f"crag/qdrant-{deploy_env}",
-            image_tag_mutability=ecr.TagMutability.MUTABLE,
-            removal_policy=RemovalPolicy.RETAIN,
+        frontend_repo = ecr.Repository.from_repository_name(
+            self, "FrontendRepo", f"crag/frontend-{deploy_env}"
         )
 
         # --------------------------- Backend ---------------------------
@@ -90,8 +82,7 @@ class CragServiceStack(Stack):
             ),
         )
         uploads_bucket.grant_read_write(backend_task.task_role)
-        qdrant_efs.grant_root_access(backend_task.task_role)
-        for secret in (groq_secret, tavily_secret, clerk_secret):
+        for secret in (groq_secret, tavily_secret, clerk_secret, langsmith_secret):
             secret.grant_read(backend_task.task_role)
 
         def shared_environment() -> dict[str, str]:
@@ -101,11 +92,14 @@ class CragServiceStack(Stack):
                 "REQUIRE_AUTH": "true",
                 "REQUIRE_REDIS": "true",
                 "CLERK_PUBLISHABLE_KEY": clerk_publishable_key,
-                "QDRANT_URL": f"http://qdrant.crag-{deploy_env}.local:6333",
                 "REDIS_URL": f"redis://{redis_endpoint}/0",
                 "STORAGE_BACKEND": "s3",
                 "S3_BUCKET": uploads_bucket.bucket_name,
                 "AWS_REGION": self.region,
+                "LANGCHAIN_TRACING_V2": "true",
+                "LANGCHAIN_PROJECT": f"crag-{deploy_env}",
+                "LANGCHAIN_CALLBACKS_BACKGROUND": "false",
+                "LANGSMITH_ENDPOINT": "https://api.smith.langchain.com",
                 "GROQ_MODEL": "openai/gpt-oss-120b",
                 "GROQ_FAST_MODEL": "openai/gpt-oss-20b",
                 "UPPER_TH": "0.7",
@@ -148,6 +142,7 @@ class CragServiceStack(Stack):
                 "GROQ_API_KEY": ecs.Secret.from_secrets_manager(groq_secret),
                 "TAVILY_API_KEY": ecs.Secret.from_secrets_manager(tavily_secret),
                 "CLERK_SECRET_KEY": ecs.Secret.from_secrets_manager(clerk_secret),
+                "LANGCHAIN_API_KEY": ecs.Secret.from_secrets_manager(langsmith_secret),
             },
         )
         backend_container.add_port_mappings(ecs.PortMapping(container_port=8000))
@@ -163,6 +158,7 @@ class CragServiceStack(Stack):
             assign_public_ip=False,
             min_healthy_percent=100,
             max_healthy_percent=200,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
         )
 
         # --------------------------- Ingestion worker ---------------------------
@@ -177,6 +173,7 @@ class CragServiceStack(Stack):
             ),
         )
         uploads_bucket.grant_read_write(worker_task.task_role)
+        langsmith_secret.grant_read(worker_task.task_role)
         worker_log = logs.LogGroup(
             self, "WorkerLogs", retention=logs.RetentionDays.ONE_MONTH
         )
@@ -188,7 +185,10 @@ class CragServiceStack(Stack):
                 stream_prefix="worker", log_group=worker_log
             ),
             environment=shared_environment(),
-            secrets=postgres_secrets(),
+            secrets={
+                **postgres_secrets(),
+                "LANGCHAIN_API_KEY": ecs.Secret.from_secrets_manager(langsmith_secret),
+            },
         )
         worker_service = ecs.FargateService(
             self,
@@ -201,58 +201,12 @@ class CragServiceStack(Stack):
             assign_public_ip=False,
             min_healthy_percent=0,
             max_healthy_percent=100,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
         )
 
-        # --------------------------- Qdrant ---------------------------
-        qdrant_task = ecs.FargateTaskDefinition(
-            self,
-            "QdrantTask",
-            cpu=1024 if is_prod else 512,
-            memory_limit_mib=2048 if is_prod else 1024,
-            volumes=[
-                ecs.Volume(
-                    name="qdrant-data",
-                    efs_volume_configuration=ecs.EfsVolumeConfiguration(
-                        file_system_id=qdrant_efs.file_system_id,
-                        transit_encryption="ENABLED",
-                        authorization_config=ecs.AuthorizationConfig(
-                            access_point_id=qdrant_access_point.access_point_id
-                        ),
-                    ),
-                )
-            ],
-        )
-        qdrant_container = qdrant_task.add_container(
-            "Qdrant",
-            image=ecs.ContainerImage.from_ecr_repository(qdrant_repo, "latest"),
-            logging=ecs.LogDrivers.aws_logs(
-                stream_prefix="qdrant",
-                log_group=logs.LogGroup(self, "QdrantLogs", retention=logs.RetentionDays.ONE_MONTH),
-            ),
-            environment={"QDRANT__SERVICE__HTTP_PORT": "6333"},
-        )
-        qdrant_container.add_port_mappings(ecs.PortMapping(container_port=6333))
-        qdrant_container.add_mount_points(
-            ecs.MountPoint(
-                container_path="/qdrant/storage",
-                source_volume="qdrant-data",
-                read_only=False,
-            )
-        )
-        qdrant_service = ecs.FargateService(
-            self,
-            "QdrantService",
-            cluster=cluster,
-            task_definition=qdrant_task,
-            desired_count=1,
-            vpc_subnets=private,
-            security_groups=[qdrant_sg, data_sg],
-            assign_public_ip=False,
-        )
-        # Service discovery so backend reaches Qdrant over Cloud Map inside the VPC.
+        # Service discovery so frontend nginx reaches the backend over Cloud Map.
         namespace = cluster.add_default_cloud_map_namespace(name=f"crag-{deploy_env}.local")
         backend_service.enable_cloud_map(cloud_map_namespace=namespace, name="backend")
-        qdrant_service.enable_cloud_map(cloud_map_namespace=namespace, name="qdrant")
 
         # --------------------------- Frontend ---------------------------
         frontend_task = ecs.FargateTaskDefinition(
@@ -277,6 +231,7 @@ class CragServiceStack(Stack):
             vpc_subnets=private,
             security_groups=[frontend_sg, backend_sg],
             assign_public_ip=False,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
         )
 
         # --------------------------- ALB routing ---------------------------
@@ -388,4 +343,3 @@ class CragServiceStack(Stack):
         CfnOutput(self, "ApplicationUrl", value=f"http://{alb.load_balancer_dns_name}")
         CfnOutput(self, "BackendRepoUri", value=backend_repo.repository_uri)
         CfnOutput(self, "FrontendRepoUri", value=frontend_repo.repository_uri)
-        CfnOutput(self, "QdrantRepoUri", value=qdrant_repo.repository_uri)

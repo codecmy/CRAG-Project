@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.db.postgres import SessionLocal
-from app.rag.vectorstore import get_qdrant_client
 from app.rate_limit.limiter import limiter
 
 logger = logging.getLogger(__name__)
@@ -33,12 +32,12 @@ async def readyz(request: Request) -> JSONResponse:
         checks["postgres"] = False
 
     try:
-        client = get_qdrant_client()
-        client.get_collections()
-        checks["qdrant"] = True
+        async with SessionLocal() as session:
+            await session.execute(text("SELECT 1 FROM document_chunks LIMIT 1"))
+        checks["vector_store"] = True
     except Exception as exc:
-        logger.warning("Qdrant readiness failed: %s", exc)
-        checks["qdrant"] = False
+        logger.warning("pgvector readiness failed: %s", exc)
+        checks["vector_store"] = False
 
     checks["redis"] = await limiter.ping()
     ready = all(checks.values())

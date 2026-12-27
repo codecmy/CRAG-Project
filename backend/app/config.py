@@ -40,13 +40,15 @@ class Settings(BaseSettings):
     # Tavily
     tavily_api_key: str = ""
 
-    # Qdrant
-    qdrant_url: str = "http://qdrant:6333"
-    qdrant_api_key: str = ""
-    qdrant_collection: str = "crag_documents"
-    qdrant_embedding_model: str = "BAAI/bge-small-en-v1.5"
-    qdrant_timeout: int = 20
+    # Embeddings / pgvector
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
     fastembed_threads: int | None = None
+
+    # LangSmith backend tracing (not surfaced in the UI)
+    langchain_tracing_v2: bool = False
+    langchain_api_key: str = ""
+    langchain_project: str = "crag-dev"
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
 
     # Postgres: either full URLs or discrete fields (used by ECS Secrets Manager injection)
     postgres_url: str = ""
@@ -150,20 +152,33 @@ class Settings(BaseSettings):
             "sentence-transformers/all-MiniLM-L6-v2": 384,
             "intfloat/e5-small-v2": 384,
         }
-        return known.get(self.qdrant_embedding_model, 384)
+        return known.get(self.embedding_model, 384)
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    # Mirror LangChain's standard environment variables so tracing works out of the box.
+    import os
+
+    s = Settings()
+    if s.langchain_tracing_v2:
+        os.environ["LANGCHAIN_TRACING_V2"] = "true"
+        os.environ["LANGCHAIN_PROJECT"] = s.langchain_project
+        # Flush callback context before request completion so runs are not lost.
+        os.environ["LANGCHAIN_CALLBACKS_BACKGROUND"] = "false"
+        os.environ["LANGSMITH_ENDPOINT"] = s.langsmith_endpoint
+        if s.langchain_api_key:
+            os.environ["LANGCHAIN_API_KEY"] = s.langchain_api_key
+    return s
 
 
 def configure_runtime() -> None:
-    """Runtime hook placeholder (kept for backward-compatible startup import)."""
-    return None
+    """Apply LangSmith tracing settings before LangChain clients are created."""
+    get_settings()
+
 
 def configure_langsmith() -> None:
-    """Backward-compatible alias; tracing is disabled."""
+    """Backward-compatible alias for configure_runtime."""
     return configure_runtime()
 
 

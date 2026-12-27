@@ -36,16 +36,9 @@ CragServiceStack(
     alb_sg=network.alb_sg,
     backend_sg=network.backend_sg,
     frontend_sg=network.frontend_sg,
-    qdrant_sg=network.qdrant_sg,
-    data_sg=network.data_sg,
     postgres_secret=data.postgres_secret,
     redis_endpoint=data.redis_endpoint,
-    qdrant_efs=data.qdrant_efs,
-    qdrant_access_point=data.qdrant_access_point,
     uploads_bucket=data.uploads_bucket,
-    groq_secret=data.groq_secret,
-    tavily_secret=data.tavily_secret,
-    clerk_secret=data.clerk_secret,
     clerk_publishable_key=clerk_publishable_key,
 )
 

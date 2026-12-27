@@ -1,151 +1,145 @@
-"""Qdrant vector store with local fastembed embeddings and owner-scoped payload filtering."""
+"""Postgres pgvector store with local fastembed embeddings and owner-scoped filtering."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import uuid
 from functools import lru_cache
 from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_qdrant import QdrantVectorStore
-from qdrant_client import QdrantClient
-from qdrant_client.http import models as qmodels
+from langchain_core.retrievers import BaseRetriever
+from sqlalchemy import create_engine, delete, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
+from app.db.models import DocumentChunk
+from app.db.postgres import SessionLocal
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("crag.vectorstore")
 
-try:
-    from langchain_community.embeddings import FastEmbedEmbeddings
-except ImportError:  # pragma: no cover - alternate package name
-    from langchain_fastembed import FastEmbedEmbeddings  # type: ignore
+
+def _sync_session_factory():
+    dsn = settings.sync_postgres_dsn
+    if not dsn.startswith("postgresql+"):
+        dsn = dsn.replace("postgresql://", "postgresql+psycopg://", 1)
+    engine = create_engine(dsn, poolclass=NullPool, echo=False)
+    return sessionmaker(bind=engine, expire_on_commit=False)
+
+
+_sync_session = _sync_session_factory()
 
 
 @lru_cache(maxsize=1)
 def get_embeddings() -> Embeddings:
     """Local fastembed/BGE model; weights are baked into the Docker image."""
+    try:
+        from langchain_community.embeddings import FastEmbedEmbeddings
+    except ImportError:  # pragma: no cover - alternate package name
+        from langchain_fastembed import FastEmbedEmbeddings  # type: ignore
     return FastEmbedEmbeddings(
-        model_name=settings.qdrant_embedding_model,
+        model_name=settings.embedding_model,
         threads=settings.fastembed_threads,
     )
-
-
-@lru_cache(maxsize=1)
-def get_qdrant_client() -> QdrantClient:
-    return QdrantClient(
-        url=settings.qdrant_url,
-        api_key=settings.qdrant_api_key or None,
-        timeout=settings.qdrant_timeout,
-    )
-
-
-@lru_cache(maxsize=1)
-def get_vectorstore() -> QdrantVectorStore:
-    client = get_qdrant_client()
-    collection = settings.qdrant_collection
-    try:
-        collections = client.get_collections().collections
-        names = {c.name for c in collections}
-    except Exception as exc:
-        raise RuntimeError(f"Cannot reach Qdrant at {settings.qdrant_url}: {exc}") from exc
-
-    if collection not in names:
-        client.create_collection(
-            collection_name=collection,
-            vectors_config=qmodels.VectorParams(
-                size=settings.embedding_dimension,
-                distance=qmodels.Distance.COSINE,
-            ),
-        )
-        logger.info("Created Qdrant collection %s", collection)
-
-    # Critical for multi-tenant isolation: index owner_id for fast filtered search.
-    # langchain-qdrant stores Document.metadata under the "metadata" payload key,
-    # so tenant fields are addressed with dotted paths.
-    client.create_payload_index(
-        collection_name=collection,
-        field_name="metadata.owner_id",
-        field_schema=qmodels.PayloadSchemaType.KEYWORD,
-    )
-    client.create_payload_index(
-        collection_name=collection,
-        field_name="metadata.document_id",
-        field_schema=qmodels.PayloadSchemaType.KEYWORD,
-    )
-
-    embedding = get_embeddings()
-    try:
-        return QdrantVectorStore(
-            client=client,
-            collection_name=collection,
-            embedding=embedding,
-        )
-    except TypeError:  # langchain-qdrant < 0.2
-        return QdrantVectorStore(
-            client=client,
-            collection_name=collection,
-            embeddings=embedding,  # type: ignore[call-arg]
-        )
 
 
 def _require_owner(user_id: str) -> str:
     """Never allow an empty tenant filter — that would turn a filtered query into a global one."""
     if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("A non-empty owner_id is required for all Qdrant operations")
+        raise ValueError("A non-empty owner_id is required for all vector store operations")
     return user_id
 
 
-def owner_filter(user_id: str) -> qmodels.Filter:
-    _require_owner(user_id)
-    return qmodels.Filter(
-        must=[
-            qmodels.FieldCondition(key="metadata.owner_id", match=qmodels.MatchValue(value=user_id))
+def owner_filter(user_id: str):
+    """SQLAlchemy predicate enforcing tenant isolation on every vector query."""
+    return DocumentChunk.owner_id == _require_owner(user_id)
+
+
+class PgVectorRetriever(BaseRetriever):
+    """LangChain retriever backed by pgvector cosine distance, scoped to one owner."""
+
+    user_id: str
+    k: int = 4
+
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: Any = None, **kwargs: Any
+    ) -> list[Document]:
+        raise NotImplementedError("Use ainvoke(); pgvector retrieval is async")
+
+    async def _aget_relevant_documents(
+        self, query: str, *, run_manager: Any = None, **kwargs: Any
+    ) -> list[Document]:
+        user_id = _require_owner(self.user_id)
+        query_vec = await asyncio.to_thread(get_embeddings().embed_query, query)
+        stmt = (
+            select(
+                DocumentChunk.content,
+                DocumentChunk.metadata_,
+                DocumentChunk.embedding.cosine_distance(query_vec).label("distance"),
+            )
+            .where(owner_filter(user_id))
+            .order_by("distance")
+            .limit(self.k)
+        )
+        async with SessionLocal() as session:
+            rows = (await session.execute(stmt)).all()
+        return [
+            Document(
+                page_content=row.content,
+                metadata={
+                    **(row.metadata_ or {}),
+                    "owner_id": user_id,
+                    "distance": float(row.distance),
+                },
+            )
+            for row in rows
         ]
-    )
 
 
-def get_retriever(user_id: str, k: int | None = None) -> Any:
+def get_retriever(user_id: str, k: int | None = None) -> BaseRetriever:
     _require_owner(user_id)
-    store = get_vectorstore()
-    return store.as_retriever(
-        search_type="similarity",
-        search_kwargs={
-            "k": k or settings.retriever_k,
-            "filter": owner_filter(user_id),
-        },
-    )
+    return PgVectorRetriever(user_id=user_id, k=k or settings.retriever_k)
 
 
 def add_documents(user_id: str, document_id: str, filename: str, chunks: list[Document]) -> None:
     _require_owner(user_id)
-    # Idempotent retry: remove any points from a previous attempt before upserting.
+    # Idempotent retry: remove any chunks from a previous attempt before inserting.
     delete_document(user_id, document_id)
-    for i, chunk in enumerate(chunks):
-        chunk.metadata = {
+    vectors = get_embeddings().embed_documents([chunk.page_content for chunk in chunks])
+    rows = []
+    for i, (chunk, vector) in enumerate(zip(chunks, vectors)):
+        meta = {
             **chunk.metadata,
             "owner_id": user_id,
             "document_id": document_id,
             "source": filename,
             "chunk_index": i,
         }
-    get_vectorstore().add_documents(chunks)
+        rows.append(
+            DocumentChunk(
+                id=str(uuid.uuid4()),
+                owner_id=user_id,
+                document_id=document_id,
+                content=chunk.page_content,
+                metadata_=meta,
+                embedding=vector,
+            )
+        )
+    with _sync_session() as session:
+        session.add_all(rows)
+        session.commit()
 
 
 def delete_document(user_id: str, document_id: str) -> None:
     _require_owner(user_id)
-    get_qdrant_client().delete(
-        collection_name=settings.qdrant_collection,
-        points_selector=qmodels.FilterSelector(
-            filter=qmodels.Filter(
-                must=[
-                    qmodels.FieldCondition(
-                        key="metadata.owner_id", match=qmodels.MatchValue(value=user_id)
-                    ),
-                    qmodels.FieldCondition(
-                        key="metadata.document_id", match=qmodels.MatchValue(value=document_id)
-                    ),
-                ]
+    with _sync_session() as session:
+        session.execute(
+            delete(DocumentChunk).where(
+                DocumentChunk.owner_id == user_id,
+                DocumentChunk.document_id == document_id,
             )
-        ),
-    )
+        )
+        session.commit()

@@ -39,29 +39,29 @@ class CragNetworkStack(Stack):
             self, "BackendSg", vpc=self.vpc, allow_all_outbound=True,
             description="FastAPI backend",
         )
-        self.backend_sg.add_ingress_rule(self.alb_sg, ec2.Port.tcp(8000), "ALB -> backend")
+        self.backend_sg.add_ingress_rule(self.alb_sg, ec2.Port.tcp(8000), "ALB to backend")
 
         self.frontend_sg = ec2.SecurityGroup(
             self, "FrontendSg", vpc=self.vpc, allow_all_outbound=True,
             description="React SPA behind nginx",
         )
-        self.frontend_sg.add_ingress_rule(self.alb_sg, ec2.Port.tcp(80), "ALB -> frontend")
+        self.frontend_sg.add_ingress_rule(self.alb_sg, ec2.Port.tcp(80), "ALB to frontend")
         # nginx proxies /api/ to backend over the private network.
-        self.backend_sg.add_ingress_rule(self.frontend_sg, ec2.Port.tcp(8000), "nginx -> backend")
+        self.backend_sg.add_ingress_rule(self.frontend_sg, ec2.Port.tcp(8000), "nginx to backend")
 
         self.qdrant_sg = ec2.SecurityGroup(
             self, "QdrantSg", vpc=self.vpc, allow_all_outbound=True,
             description="Qdrant vector store",
         )
-        self.qdrant_sg.add_ingress_rule(self.backend_sg, ec2.Port.tcp(6333), "backend -> Qdrant")
+        self.qdrant_sg.add_ingress_rule(self.backend_sg, ec2.Port.tcp(6333), "backend to Qdrant")
 
         self.data_sg = ec2.SecurityGroup(
             self, "DataSg", vpc=self.vpc, allow_all_outbound=True,
             description="Postgres, Redis, EFS",
         )
-        self.data_sg.add_ingress_rule(self.backend_sg, ec2.Port.tcp(5432), "backend -> Postgres")
-        self.data_sg.add_ingress_rule(self.backend_sg, ec2.Port.tcp(6379), "backend -> Redis")
-        self.data_sg.add_ingress_rule(self.qdrant_sg, ec2.Port.tcp(2049), "Qdrant -> EFS")
+        self.data_sg.add_ingress_rule(self.backend_sg, ec2.Port.tcp(5432), "backend to Postgres")
+        self.data_sg.add_ingress_rule(self.backend_sg, ec2.Port.tcp(6379), "backend to Redis")
+        self.data_sg.add_ingress_rule(self.qdrant_sg, ec2.Port.tcp(2049), "Qdrant to EFS")
 
         # ALB, listener and target groups live in CragServiceStack so target-group
         # references never create a cross-stack dependency cycle.

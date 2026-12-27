@@ -1,4 +1,4 @@
-"""Seed local Qdrant with the sample PDF for development (REQUIRE_AUTH=false)."""
+"""Seed local Postgres pgvector with the sample PDF for development (REQUIRE_AUTH=false)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def main() -> None:
     doc_id = str(uuid.uuid4())
     chunks = ingest_pdf(owner_id, doc_id, pdf, pdf.name)
     print(f"Indexed {chunks} chunks from {pdf.name} for owner={owner_id} (document_id={doc_id})")
-    print(f"Collection: {settings.qdrant_collection} @ {settings.qdrant_url}")
+    print(f"Vector store: Postgres pgvector @ {settings.postgres_host}:{settings.postgres_port}")
 
 
 if __name__ == "__main__":
