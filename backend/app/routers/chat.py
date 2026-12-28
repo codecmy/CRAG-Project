@@ -1,4 +1,4 @@
-"""CRAG chat endpoints: SSE streaming, non-streaming, thread history, and run traces."""
+﻿"""CRAG chat endpoints: SSE streaming, non-streaming, thread history, and run traces."""
 
 from __future__ import annotations
 
@@ -152,6 +152,9 @@ async def chat_stream(
         current: CRAGState = dict(initial)
         answer_parts: list[str] = []
         error_event: dict[str, Any] | None = None
+        first_status_ms: float | None = None
+        first_token_ms: float | None = None
+        verdict_ms: float | None = None
 
         try:
             async with asyncio.timeout(settings.max_run_seconds):
@@ -165,6 +168,8 @@ async def chat_stream(
                             and isinstance(message_chunk.content, str)
                             and message_chunk.content
                         ):
+                            if first_token_ms is None:
+                                first_token_ms = (time.monotonic() - started) * 1000
                             answer_parts.append(message_chunk.content)
                             yield _sse("token", {"text": message_chunk.content})
                     elif mode == "updates":
@@ -173,6 +178,10 @@ async def chat_stream(
                                 continue
                             current.update(update)
                             if "status" in update:
+                                if first_status_ms is None:
+                                    first_status_ms = (time.monotonic() - started) * 1000
+                                if node_name == "eval_each_doc" and verdict_ms is None:
+                                    verdict_ms = (time.monotonic() - started) * 1000
                                 partial = build_trace(current)
                                 yield _sse(
                                     "status",
@@ -216,6 +225,19 @@ async def chat_stream(
             state=current,
             latency_ms=latency_ms,
         )
+        result["timings"] = {
+            "ttft_ms": round(first_token_ms, 2) if first_token_ms is not None else None,
+            "first_status_ms": round(first_status_ms, 2) if first_status_ms is not None else None,
+            "verdict_ms": round(verdict_ms, 2) if verdict_ms is not None else None,
+            "total_ms": latency_ms,
+            "output_chars": len(answer),
+            "output_tokens_est": len(answer.split()),
+        }
+        if first_token_ms is not None and latency_ms > first_token_ms:
+            gen_s = (latency_ms - first_token_ms) / 1000.0
+            result["timings"]["tps_est"] = round(len(answer.split()) / gen_s, 3) if gen_s > 0 else None
+        else:
+            result["timings"]["tps_est"] = None
         if error_event is not None:
             result["error"] = error_event
         yield _sse("done", result)

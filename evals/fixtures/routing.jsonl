@@ -1,0 +1,7 @@
+# Recorded doc-score vectors -> verdict + route, for threshold rule and sensitivity sweep
+{"id":"rt-01","scores":[0.9,0.4,0.2,0.2],"expected_verdict":"CORRECT","actual_verdict":"CORRECT","expected_route":"refine","actual_route":"refine","upper_th":0.7,"lower_th":0.3,"tags":["routing","correct"]}
+{"id":"rt-02","scores":[0.0,0.0,0.0,0.0],"expected_verdict":"INCORRECT","actual_verdict":"INCORRECT","expected_route":"rewrite_query","actual_route":"rewrite_query","upper_th":0.7,"lower_th":0.3,"tags":["routing","incorrect"]}
+{"id":"rt-03","scores":[0.2,0.6,0.25,0.55],"expected_verdict":"AMBIGUOUS","actual_verdict":"AMBIGUOUS","expected_route":"rewrite_query","actual_route":"rewrite_query","upper_th":0.7,"lower_th":0.3,"tags":["routing","ambiguous"]}
+{"id":"rt-04","scores":[0.3,0.7,0.1,0.2],"expected_verdict":"AMBIGUOUS","actual_verdict":"AMBIGUOUS","expected_route":"rewrite_query","actual_route":"rewrite_query","upper_th":0.7,"lower_th":0.3,"tags":["routing","boundary"]}
+{"id":"rt-05","scores":[0.65,0.6,0.1,0.2],"expected_verdict":"AMBIGUOUS","actual_verdict":"AMBIGUOUS","expected_route":"rewrite_query","actual_route":"rewrite_query","upper_th":0.7,"lower_th":0.3,"tags":["routing","ambiguous"]}
+{"id":"rt-06","scores":[0.29,0.28,0.31,0.25],"expected_verdict":"AMBIGUOUS","actual_verdict":"AMBIGUOUS","expected_route":"rewrite_query","actual_route":"rewrite_query","upper_th":0.7,"lower_th":0.3,"tags":["routing","boundary"]}

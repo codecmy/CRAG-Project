@@ -1,0 +1,3 @@
+﻿{"id":"q1","question":"What is write-ahead logging?","expected_verdict":"CORRECT","expected_keywords":["log","write"],"should_abstain":false,"tags":["golden","correct"]}
+{"id":"q2","question":"Who won the 2030 World Cup?","expected_verdict":"INCORRECT","expected_keywords":[],"should_abstain":true,"tags":["adversarial","abstain","incorrect"]}
+{"id":"q3","question":"Explain replication lag and leader election tradeoffs.","expected_verdict":"AMBIGUOUS","expected_keywords":["replication","leader"],"should_abstain":false,"tags":["golden","ambiguous"]}

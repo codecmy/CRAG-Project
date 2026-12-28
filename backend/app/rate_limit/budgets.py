@@ -1,4 +1,4 @@
-"""Per-query execution budgets enforced inside LangGraph nodes."""
+﻿"""Per-query execution budgets enforced inside LangGraph nodes."""
 
 from __future__ import annotations
 
@@ -24,7 +24,13 @@ class RunBudget:
     filter_calls: int = 0
     web_calls: int = 0
     tokens_estimate: int = 0
+    prompt_tokens_estimate: int = 0
+    completion_tokens_estimate: int = 0
+    retries: int = 0
+    parse_failures: int = 0
     notes: list[str] = field(default_factory=list)
+    call_log: list[dict] = field(default_factory=list)
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
     def elapsed_ms(self) -> int:
         return int((time.monotonic() - self.started_at) * 1000)
@@ -62,7 +68,31 @@ class RunBudget:
             raise BudgetExceeded("Web search budget exhausted")
         self.web_calls += 1
 
+    def record_call(
+        self,
+        *,
+        kind: str,
+        latency_ms: float,
+        tokens_estimate: int = 0,
+        ok: bool = True,
+        retried: bool = False,
+        error: str | None = None,
+    ) -> None:
+        entry = {
+            "kind": kind,
+            "latency_ms": round(latency_ms, 2),
+            "tokens_estimate": tokens_estimate,
+            "ok": ok,
+            "retried": retried,
+        }
+        if error:
+            entry["error"] = error[:200]
+        self.call_log.append(entry)
+
     def to_dict(self) -> dict:
         data = asdict(self)
         data["latency_ms"] = self.elapsed_ms()
+        # keep payload compact
+        if len(data.get("call_log", [])) > 200:
+            data["call_log"] = data["call_log"][:200]
         return data

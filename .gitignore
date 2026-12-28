@@ -22,3 +22,8 @@ backend/uploads/
 *.tsbuildinfo
 /*.pdf
 .github/modernize/
+
+# eval generated artifacts
+evals/reports/*
+!evals/reports/.gitkeep
+

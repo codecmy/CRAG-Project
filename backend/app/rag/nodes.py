@@ -1,10 +1,11 @@
-"""Corrective RAG graph nodes — faithful to 6_ambiguous.ipynb with strict budgets."""
+﻿"""Corrective RAG graph nodes - faithful to 6_ambiguous.ipynb with strict budgets."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
+import time
 from typing import Any
 
 from langchain_core.documents import Document
@@ -36,20 +37,66 @@ def _note_once(budget: RunBudget, marker: str, note: str) -> None:
         budget.notes.append(note)
 
 
+def _timed_node(name: str):
+    def deco(fn):
+        async def wrapped(state: CRAGState) -> dict[str, Any]:
+            budget = _budget(state)
+            started = time.perf_counter()
+            try:
+                out = await fn(state)
+                return out
+            finally:
+                elapsed = (time.perf_counter() - started) * 1000
+                # out may not exist on exception; best-effort timing is stored on budget object
+                # which is already referenced by state in most cases.
+                b = budget
+                b.timings_ms[name] = round(b.timings_ms.get(name, 0.0) + elapsed, 2)
+        return wrapped
+    return deco
+
+
 async def _call_groq(
     chain: Runnable, payload: dict[str, Any], budget: RunBudget, kind: str, tokens: int
 ) -> Any:
     """Single choke point enforcing global Groq RPM/TPM across all replicas."""
     budget.check_time()
     await limiter.consume_groq_call(tokens=tokens, kind=kind)
+    started = time.perf_counter()
     try:
-        return await chain.ainvoke(payload, config={"tags": [f"crag:{kind}"]})
+        out = await chain.ainvoke(payload, config={"tags": [f"crag:{kind}"]})
+        budget.record_call(kind=kind, latency_ms=(time.perf_counter() - started) * 1000, tokens_estimate=tokens, ok=True)
+        return out
     except OutputParserException:
         # One corrective retry, still inside the run and global budgets.
+        budget.retries += 1
+        budget.parse_failures += 1
+        budget.record_call(
+            kind=kind,
+            latency_ms=(time.perf_counter() - started) * 1000,
+            tokens_estimate=tokens,
+            ok=False,
+            retried=True,
+            error="OutputParserException",
+        )
         budget.check_groq_call(tokens=tokens)
         await limiter.consume_groq_call(tokens=tokens, kind=kind)
         retry_payload = {**payload, "format_hint": CORRECTION_HINT}
-        return await chain.ainvoke(retry_payload, config={"tags": [f"crag:{kind}", "crag:retry"]})
+        started2 = time.perf_counter()
+        try:
+            out = await chain.ainvoke(retry_payload, config={"tags": [f"crag:{kind}", "crag:retry"]})
+            budget.record_call(kind=kind, latency_ms=(time.perf_counter() - started2) * 1000, tokens_estimate=tokens, ok=True, retried=True)
+            return out
+        except OutputParserException:
+            budget.parse_failures += 1
+            budget.record_call(
+                kind=kind,
+                latency_ms=(time.perf_counter() - started2) * 1000,
+                tokens_estimate=tokens,
+                ok=False,
+                retried=True,
+                error="OutputParserException_retry",
+            )
+            raise
 
 
 _QUERY_STOPWORDS = frozenset(
@@ -95,9 +142,11 @@ def _strip_priority(sentence: str, terms: set[str]) -> int:
 async def retrieve_node(state: CRAGState) -> dict[str, Any]:
     budget = _budget(state)
     budget.check_time()
+    started = time.perf_counter()
     k = min(settings.retriever_k, settings.max_docs_per_query)
     retriever = get_retriever(state["user_id"], k=k)
     docs = await retriever.ainvoke(state["question"])
+    budget.timings_ms["retrieve"] = round(budget.timings_ms.get("retrieve", 0.0) + (time.perf_counter() - started) * 1000, 2)
     return {
         "docs": docs[:k],
         "budget": budget.to_dict(),
@@ -108,6 +157,7 @@ async def retrieve_node(state: CRAGState) -> dict[str, Any]:
 async def eval_each_doc_node(state: CRAGState) -> dict[str, Any]:
     """Score each chunk; CORRECT / INCORRECT / AMBIGUOUS via UPPER_TH / LOWER_TH."""
     budget = _budget(state)
+    started = time.perf_counter()
     chains = get_chains()
     q = state["question"]
     docs = state.get("docs", [])
@@ -164,6 +214,7 @@ async def eval_each_doc_node(state: CRAGState) -> dict[str, Any]:
         verdict = "AMBIGUOUS"
         reason = f"No chunk scored > {settings.upper_th}, but not all were < {settings.lower_th}."
 
+    budget.timings_ms["eval_each_doc"] = round(budget.timings_ms.get("eval_each_doc", 0.0) + (time.perf_counter() - started) * 1000, 2)
     return {
         "doc_scores": scored,
         "good_docs": good_docs,
@@ -180,6 +231,7 @@ def route_after_eval(state: CRAGState) -> str:
 
 async def rewrite_query_node(state: CRAGState) -> dict[str, Any]:
     budget = _budget(state)
+    started = time.perf_counter()
     budget.check_groq_call(tokens=300)
     try:
         out = await _call_groq(
@@ -194,6 +246,7 @@ async def rewrite_query_node(state: CRAGState) -> dict[str, Any]:
         logger.warning("rewrite_query parse failed, falling back to original question: %s", exc)
         budget.notes.append("rewrite_query parse failed; using original question")
         web_query = state["question"]
+    budget.timings_ms["rewrite_query"] = round(budget.timings_ms.get("rewrite_query", 0.0) + (time.perf_counter() - started) * 1000, 2)
     return {
         "web_query": web_query,
         "budget": budget.to_dict(),
@@ -203,10 +256,12 @@ async def rewrite_query_node(state: CRAGState) -> dict[str, Any]:
 
 async def web_search_node(state: CRAGState) -> dict[str, Any]:
     budget = _budget(state)
+    started = time.perf_counter()
     budget.check_web()
 
     if not settings.tavily_api_key:
         budget.notes.append("TAVILY_API_KEY not configured; web search skipped")
+        budget.timings_ms["web_search"] = round(budget.timings_ms.get("web_search", 0.0) + (time.perf_counter() - started) * 1000, 2)
         return {
             "web_docs": [],
             "budget": budget.to_dict(),
@@ -222,6 +277,7 @@ async def web_search_node(state: CRAGState) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("Tavily search failed: %s", exc)
         budget.notes.append(f"Web search failed: {exc}")
+        budget.timings_ms["web_search"] = round(budget.timings_ms.get("web_search", 0.0) + (time.perf_counter() - started) * 1000, 2)
         return {
             "web_docs": [],
             "budget": budget.to_dict(),
@@ -241,6 +297,7 @@ async def web_search_node(state: CRAGState) -> dict[str, Any]:
         text = f"TITLE: {title}\nURL: {url}\nCONTENT:\n{content}"
         web_docs.append(Document(page_content=text, metadata={"url": url, "title": title}))
 
+    budget.timings_ms["web_search"] = round(budget.timings_ms.get("web_search", 0.0) + (time.perf_counter() - started) * 1000, 2)
     return {
         "web_docs": web_docs[: settings.max_web_results],
         "budget": budget.to_dict(),
@@ -251,6 +308,7 @@ async def web_search_node(state: CRAGState) -> dict[str, Any]:
 async def refine(state: CRAGState) -> dict[str, Any]:
     """Decompose -> sentence-level LLM filter -> recompose (notebook's knowledge refinement)."""
     budget = _budget(state)
+    started = time.perf_counter()
     q = state["question"]
     verdict = state.get("verdict")
 
@@ -322,6 +380,7 @@ async def refine(state: CRAGState) -> dict[str, Any]:
             "filter fallback",
             "filter fallback: sentence filter kept no strips; using top-scored source chunk verbatim",
         )
+        budget.timings_ms["refine"] = round(budget.timings_ms.get("refine", 0.0) + (time.perf_counter() - started) * 1000, 2)
         return {
             "strips": strips,
             "kept_strips": [],
@@ -331,6 +390,7 @@ async def refine(state: CRAGState) -> dict[str, Any]:
         }
 
     refined_context = "\n".join(kept).strip()[: settings.max_context_chars]
+    budget.timings_ms["refine"] = round(budget.timings_ms.get("refine", 0.0) + (time.perf_counter() - started) * 1000, 2)
     return {
         "strips": strips,
         "kept_strips": kept,
@@ -342,8 +402,10 @@ async def refine(state: CRAGState) -> dict[str, Any]:
 
 async def generate(state: CRAGState) -> dict[str, Any]:
     budget = _budget(state)
+    started = time.perf_counter()
     context = state.get("refined_context", "").strip()
     if not context:
+        budget.timings_ms["generate"] = round(budget.timings_ms.get("generate", 0.0) + (time.perf_counter() - started) * 1000, 2)
         return {
             "answer": "I don't know.",
             "budget": budget.to_dict(),
@@ -358,6 +420,7 @@ async def generate(state: CRAGState) -> dict[str, Any]:
         "answer",
         tokens=1200,
     )
+    budget.timings_ms["generate"] = round(budget.timings_ms.get("generate", 0.0) + (time.perf_counter() - started) * 1000, 2)
     return {
         "answer": response.content,
         "budget": budget.to_dict(),
