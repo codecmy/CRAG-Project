@@ -67,6 +67,8 @@ Note: `create_all` only creates missing tables — for future column/type/dimens
 
 ## CRAG algorithm (exact notebook semantics)
 
+![CRAG LangGraph Agent Workflow](./docs/crag-langgraph-workflow.png)
+
 | Step | Behavior |
 | --- | --- |
 | Retrieve | Top `k=4` `pgvector` chunks (cosine distance via HNSW) filtered by `owner_id` |

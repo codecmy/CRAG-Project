@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="680" viewBox="0 0 1400 680" role="img" aria-labelledby="title desc">
+  <title id="title">Corrective RAG (CRAG) LangGraph Agent Workflow</title>
+  <desc id="desc">LangGraph state machine: start to retrieve, eval_each_doc, conditional routing to refine (CORRECT) or rewrite_query, web_search, refine, generate, end.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5b4bd6"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#4c3fa8" flood-opacity="0.12"/>
+    </filter>
+    <style>
+      .title { font: 600 24px 'Segoe UI', Arial, sans-serif; fill: #241c5e; }
+      .sub { font: 400 13px 'Segoe UI', Arial, sans-serif; fill: #6b6391; }
+      .node-title { font: 600 16px 'Segoe UI', Arial, sans-serif; fill: #241c5e; }
+      .node-sub { font: 400 12px 'Segoe UI', Arial, sans-serif; fill: #5f568f; }
+      .edge-label { font: 600 12px 'Segoe UI', Arial, sans-serif; fill: #5b4bd6; }
+      .edge { fill: none; stroke: #5b4bd6; stroke-width: 2.2; }
+      .cond { fill: none; stroke: #8a6fe8; stroke-width: 2.2; stroke-dasharray: 7 5; }
+      .box { fill: #f2f0ff; stroke: #8a7bf0; stroke-width: 1.8; rx: 14; filter: url(#shadow); }
+      .start { fill: #eefaf3; stroke: #3aa876; stroke-width: 1.8; }
+      .end { fill: #bfb6fc; stroke: #7c68e0; stroke-width: 1.8; }
+      .label-bg { fill: #ffffff; }
+    </style>
+  </defs>
+
+  <rect width="1400" height="680" fill="#ffffff"/>
+  <text x="40" y="48" class="title">CRAG Agent Workflow — LangGraph (corrective_rag)</text>
+  <text x="40" y="72" class="sub">Source: backend/app/rag/graph.py · solid = fixed edge · dashed = conditional edge (route_after_eval)</text>
+
+  <!-- START -->
+  <rect x="40" y="320" width="110" height="56" rx="28" class="box start"/>
+  <text x="95" y="354" text-anchor="middle" class="node-title">START</text>
+
+  <!-- retrieve -->
+  <rect x="205" y="295" width="175" height="106" class="box"/>
+  <text x="292" y="336" text-anchor="middle" class="node-title">retrieve</text>
+  <text x="292" y="360" text-anchor="middle" class="node-sub">pgvector top-k</text>
+  <text x="292" y="378" text-anchor="middle" class="node-sub">owner_id filtered</text>
+
+  <!-- eval_each_doc -->
+  <rect x="435" y="295" width="215" height="106" class="box"/>
+  <text x="542" y="336" text-anchor="middle" class="node-title">eval_each_doc</text>
+  <text x="542" y="360" text-anchor="middle" class="node-sub">DocEvalScore per chunk</text>
+  <text x="542" y="378" text-anchor="middle" class="node-sub">CORRECT / INCORRECT / AMBIGUOUS</text>
+
+  <!-- refine -->
+  <rect x="800" y="140" width="195" height="106" class="box"/>
+  <text x="897" y="181" text-anchor="middle" class="node-title">refine</text>
+  <text x="897" y="205" text-anchor="middle" class="node-sub">KeepOrDrop strips</text>
+  <text x="897" y="223" text-anchor="middle" class="node-sub">filter + recompose</text>
+
+  <!-- generate -->
+  <rect x="1045" y="140" width="185" height="106" class="box"/>
+  <text x="1137" y="181" text-anchor="middle" class="node-title">generate</text>
+  <text x="1137" y="205" text-anchor="middle" class="node-sub">grounded answer</text>
+  <text x="1137" y="223" text-anchor="middle" class="node-sub">or "I don't know."</text>
+
+  <!-- END -->
+  <rect x="1275" y="320" width="100" height="56" rx="28" class="box end"/>
+  <text x="1325" y="354" text-anchor="middle" class="node-title">END</text>
+
+  <!-- rewrite_query -->
+  <rect x="660" y="485" width="195" height="106" class="box"/>
+  <text x="757" y="526" text-anchor="middle" class="node-title">rewrite_query</text>
+  <text x="757" y="550" text-anchor="middle" class="node-sub">WebQuery keywords</text>
+  <text x="757" y="568" text-anchor="middle" class="node-sub">+ recency constraint</text>
+
+  <!-- web_search -->
+  <rect x="930" y="485" width="185" height="106" class="box"/>
+  <text x="1022" y="526" text-anchor="middle" class="node-title">web_search</text>
+  <text x="1022" y="550" text-anchor="middle" class="node-sub">Tavily search</text>
+  <text x="1022" y="568" text-anchor="middle" class="node-sub">max_results=5</text>
+
+  <!-- edges -->
+  <path d="M 150 348 L 205 348" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 380 348 L 435 348" class="edge" marker-end="url(#arrow)"/>
+
+  <path d="M 650 318 L 800 205" class="cond" marker-end="url(#arrow)"/>
+  <rect x="676" y="228" width="86" height="22" rx="6" class="label-bg"/>
+  <text x="719" y="243" text-anchor="middle" class="edge-label">CORRECT</text>
+
+  <path d="M 542 401 L 715 485" class="cond" marker-end="url(#arrow)"/>
+  <rect x="556" y="424" width="166" height="22" rx="6" class="label-bg"/>
+  <text x="639" y="439" text-anchor="middle" class="edge-label">INCORRECT / AMBIGUOUS</text>
+
+  <path d="M 855 538 L 930 538" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 1022 485 L 1022 360 L 960 246" class="edge" marker-end="url(#arrow)"/>
+
+  <path d="M 995 193 L 1045 193" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 1230 193 L 1265 342" class="edge" marker-end="url(#arrow)"/>
+
+  <text x="40" y="650" class="sub">Verdict routing: CORRECT → refine(good_docs) · INCORRECT → rewrite_query → web_search → refine(web_docs) · AMBIGUOUS → rewrite_query → web_search → refine(good_docs + web_docs)</text>
+</svg>
