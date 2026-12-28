@@ -54,6 +54,7 @@ def pytest_configure(config: pytest.Config) -> None:
         ("live_llm", "calls real LLM/web providers; cost/quota bearing"),
         ("load", "load/soak tests; manual/nightly"),
         ("offline", "recorded-fixture offline eval pipeline (no external services)"),
+        ("comparison", "Naive RAG vs CRAG comparison judged by Groq LLM-as-a-Judge"),
     ]:
         config.addinivalue_line("markers", f"{name}: {desc}")
 

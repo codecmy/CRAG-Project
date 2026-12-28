@@ -19,6 +19,7 @@ SUITES = {
     "live": ["-m", "live_llm"],
     "operational": ["operational", "-m", "live_llm"],
     "pipeline": ["pipeline", "-m", "live_llm"],
+    "compare": ["-m", "comparison"],
 }
 
 

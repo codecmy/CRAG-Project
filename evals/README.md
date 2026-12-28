@@ -81,8 +81,21 @@ Live/API run metrics are also visible in:
 | `live` | `python evals/run_evals.py --suite live` | `RUN_LIVE_EVALS=1`, running API + real keys |
 | `operational` | `python evals/run_evals.py --suite operational` | same as `live` |
 | `pipeline` | `python evals/run_evals.py --suite pipeline` | same as `live` |
+| `compare` | `$env:RUN_LIVE_EVALS='1'; python evals/run_evals.py --suite compare --name crag-vs-naive-rag` | real `GROQ_API_KEY` (+ optional `TAVILY_API_KEY`); no Postgres/Redis |
 
-Markers: `offline`, `smoke`, `integration`, `live_llm`, `load`.
+Markers: `offline`, `smoke`, `integration`, `live_llm`, `load`, `comparison`.
+
+## Naive RAG vs CRAG comparison (Groq LLM-as-a-Judge)
+
+`evals/pipeline/test_crag_vs_rag.py` runs a live, head-to-head comparison to prove CRAG's value over plain retrieval+generation:
+
+- **Naive RAG baseline:** same in-memory cosine top-k retriever + same production answer prompt/model, but **no** doc grading, routing, rewrite, web fallback, or refinement (raw top-k context).
+- **CRAG:** the real `build_graph()` pipeline (per-doc relevance grading -> verdict routing -> query rewrite + Tavily web fallback -> sentence-level refinement -> generate), with only the retriever swapped to the same in-memory corpus (no Postgres/Redis needed).
+- **Judge (Groq):** a structured JSON LLM-as-a-Judge scores each answer 0-5 on correctness, groundedness, abstention, and completeness (total 20) with randomized A/B ordering to remove position bias. Uses `GROQ_API_KEY` from `.env` (the eval promotes real keys over conftest dummy keys) and `settings.groq_model` by default.
+- **Datasets:** `evals/datasets/crag_vs_rag.jsonl` (cases: irrelevant-retrieval noise, no-evidence/abstain, web-required, control) over `evals/fixtures/comparison_corpus.jsonl` (includes intentionally misleading decoy chunks).
+- **Report:** writes `<timestamp>-<name>-comparison.json/.md` with parameters tested, per-case side-by-side answers, judge scores/reasoning, and aggregate win-rate/score delta. Per-case results are cached in `evals/reports/.cache/` (gitignored) to avoid burning Groq quota; set `EVAL_COMPARISON_REFRESH=1` to re-run. Optional env: `EVAL_COMPARISON_LIMIT`, `EVAL_COMPARISON_MODEL`/`_FAST_MODEL`/`_JUDGE_MODEL`.
+
+Offline verification (no Groq): `cd backend; python -m pytest ../evals/pipeline/test_comparison_report.py -q` validates the report/aggregation logic against recorded judge verdicts (`evals/fixtures/comparison_judged.jsonl`).
 
 ## Offline fixtures (`evals/fixtures/`)
 
