@@ -28,8 +28,12 @@ services:
       retries: 10
 
   backend:
+    image: crag-backend
     build:
       context: ./backend
+      args:
+        # Bake CLIP image-search models into the image (1=prod-like, slower build; 0=faster local dev).
+        BAKE_IMAGE_MODELS: ${BAKE_IMAGE_MODELS:-0}
     restart: unless-stopped
     env_file:
       - .env
@@ -51,8 +55,7 @@ services:
         condition: service_healthy
 
   worker:
-    build:
-      context: ./backend
+    image: crag-backend
     restart: unless-stopped
     env_file:
       - .env

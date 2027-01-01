@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from sqlalchemy import text
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
-from app.db.models import Base
+from app.db.migrate import run_migrations
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +27,9 @@ SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSe
 
 
 async def init_db() -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.run_sync(Base.metadata.create_all)
-    logger.info("Postgres application tables and pgvector extension ready")
+    """Apply Alembic migrations (source of truth for app schema)."""
+    await asyncio.to_thread(run_migrations)
+    logger.info("Postgres schema ready (Alembic migrations applied)")
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:

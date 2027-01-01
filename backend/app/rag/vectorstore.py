@@ -40,10 +40,13 @@ def get_embeddings() -> Embeddings:
         from langchain_community.embeddings import FastEmbedEmbeddings
     except ImportError:  # pragma: no cover - alternate package name
         from langchain_fastembed import FastEmbedEmbeddings  # type: ignore
-    return FastEmbedEmbeddings(
-        model_name=settings.embedding_model,
-        threads=settings.fastembed_threads,
-    )
+    kwargs: dict[str, Any] = {
+        "model_name": settings.embedding_model,
+        "threads": settings.fastembed_threads,
+    }
+    if settings.fastembed_cache_dir:
+        kwargs["cache_dir"] = settings.fastembed_cache_dir
+    return FastEmbedEmbeddings(**kwargs)
 
 
 def _require_owner(user_id: str) -> str:

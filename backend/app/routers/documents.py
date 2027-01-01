@@ -17,10 +17,11 @@ from app.db.models import Document as DocumentRow
 from app.db.models import User as UserRow
 from app.db.postgres import SessionLocal, get_session
 from app.rag.ingest_queue import enqueue_ingest
+from app.rag.image_vectorstore import delete_document_images
 from app.rag.vectorstore import delete_document
 from app.rate_limit.limiter import RateLimitExceeded, client_ip, limiter, rate_limit_http_exception
 from app.schemas import DocumentOut
-from app.storage import delete_object, save_object
+from app.storage import delete_object, delete_objects, save_object
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
@@ -178,6 +179,9 @@ async def remove_document(
     if row is None:
         raise HTTPException(status_code=404, detail="Document not found")
     await asyncio.to_thread(delete_document, user.user_id, document_id)
+    image_keys = await asyncio.to_thread(delete_document_images, user.user_id, document_id)
+    if image_keys:
+        await delete_objects(image_keys)
     await delete_object(row.storage_key)
     await session.delete(row)
     await session.commit()

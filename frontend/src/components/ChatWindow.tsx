@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ArrowUp, BookOpenCheck, FileUp, Globe, ShieldCheck, Sparkles } from 'lucide-react'
 import { ApiError, getMessages, getRun, streamChat } from '../lib/api'
-import type { ChatMessage, Trace } from '../types'
+import type { ChatMessage, ImageResult, Trace } from '../types'
+import { AuthImage, ImageLightbox } from './AuthImage'
 
 interface Props {
   threadId: string | null
@@ -16,14 +17,14 @@ interface Props {
 }
 
 function friendlyStatus(raw?: string) {
-  if (!raw) return 'Working on it…'
+  if (!raw) return 'Working on itâ€¦'
   const s = raw.toLowerCase()
-  if (s.includes('retriev')) return 'Searching your documents…'
-  if (s.includes('verdict') || s.includes('evaluat') || s.includes('scor')) return 'Checking relevance…'
-  if (s.includes('rewrit')) return 'Looking for a better angle…'
-  if (s.includes('web')) return 'Checking the web for context…'
-  if (s.includes('refin')) return 'Picking the most useful evidence…'
-  if (s.includes('generat') || s.includes('answer')) return 'Writing your answer…'
+  if (s.includes('retriev')) return 'Searching your documentsâ€¦'
+  if (s.includes('verdict') || s.includes('evaluat') || s.includes('scor')) return 'Checking relevanceâ€¦'
+  if (s.includes('rewrit')) return 'Looking for a better angleâ€¦'
+  if (s.includes('web')) return 'Checking the web for contextâ€¦'
+  if (s.includes('refin')) return 'Picking the most useful evidenceâ€¦'
+  if (s.includes('generat') || s.includes('answer')) return 'Writing your answerâ€¦'
   return raw
 }
 
@@ -108,7 +109,7 @@ export default function ChatWindow({
     if (inputRef.current) inputRef.current.style.height = 'auto'
     setBusy(true)
     onBusyChange(true)
-    setLiveStatus('Searching your documents…')
+    setLiveStatus('Searching your documentsâ€¦')
     setMessages((prev) => [...prev, { role: 'user', content: question }, { role: 'assistant', content: '' }])
 
     const updateAssistant = (fn: (m: ChatMessage) => ChatMessage) => {
@@ -127,7 +128,7 @@ export default function ChatWindow({
           if (trace) onTrace(trace)
           setLiveStatus(friendlyStatus(String(payload.message || trace?.status || '')))
         } else if (event === 'token') {
-          setLiveStatus('Writing your answer…')
+          setLiveStatus('Writing your answerâ€¦')
           updateAssistant((m) => ({ ...m, content: m.content + String(payload.text || '') }))
         } else if (event === 'rate_limit' || event === 'error') {
           const err = {
@@ -157,7 +158,7 @@ export default function ChatWindow({
       if (e instanceof ApiError && e.status === 429) onRateLimit(retryAfter)
       updateAssistant((m) => ({
         ...m,
-        content: m.content || "Sorry — I couldn't finish that answer.",
+        content: m.content || "Sorry â€” I couldn't finish that answer.",
         error: {
           error: e instanceof ApiError && e.status === 429 ? 'rate_limit_exceeded' : 'api_error',
           message: e instanceof Error ? e.message : 'Something went wrong. Please try again.',
@@ -262,13 +263,13 @@ export default function ChatWindow({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
               }}
-              placeholder="Ask a question about your documents…"
+              placeholder="Ask a question about your documentsâ€¦"
               rows={1}
               maxLength={2000}
               className="block max-h-40 min-h-[52px] w-full resize-none rounded-2xl bg-transparent px-4 py-3.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
             />
             <div className="flex items-center justify-between px-3 pb-3">
-              <p className="px-1 text-[11px] text-slate-400">Enter to send · Shift+Enter for a new line</p>
+              <p className="px-1 text-[11px] text-slate-400">Enter to send Â· Shift+Enter for a new line</p>
               <button
                 type="submit"
                 disabled={!input.trim() || busy}
@@ -296,6 +297,7 @@ function Feature({ icon, title, text }: { icon: React.ReactNode; title: string; 
 }
 
 function MessageBubble({ message: m }: { message: ChatMessage }) {
+  const [previewImage, setPreviewImage] = useState<ImageResult | null>(null)
   if (m.role === 'user') {
     return (
       <div className="flex justify-end fade-up">
@@ -308,6 +310,7 @@ function MessageBubble({ message: m }: { message: ChatMessage }) {
 
   const v = verdictMeta(m.trace?.verdict)
   const showSources = (m.trace?.web_sources?.length || 0) > 0
+  const images = m.trace?.image_results || []
   const notes = m.trace?.budget?.notes || []
 
   return (
@@ -328,7 +331,7 @@ function MessageBubble({ message: m }: { message: ChatMessage }) {
             {m.content ? (
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
             ) : (
-              <span className="text-slate-400">Thinking…</span>
+              <span className="text-slate-400">Thinkingâ€¦</span>
             )}
           </div>
 
@@ -344,6 +347,41 @@ function MessageBubble({ message: m }: { message: ChatMessage }) {
               Note: used the strongest available source evidence for this answer.
             </p>
           )}
+
+          {images.length > 0 && (
+            <div className="mt-4 border-t border-edge pt-3">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">Relevant images from your documents</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {images.map((img) => (
+                  <button
+                    key={img.image_id}
+                    type="button"
+                    onClick={() => setPreviewImage(img)}
+                    className="group overflow-hidden rounded-lg border border-edge bg-slate-50 text-left transition hover:border-teal-200 hover:shadow-sm"
+                    title={img.source ? `${img.source}${img.page ? ` (p. ${img.page})` : ''}` : 'Image'}
+                  >
+                    <AuthImage
+                      src={img.url}
+                      alt={img.source ? `Image from ${img.source}` : 'Relevant document image'}
+                      className="h-32 w-full bg-white object-contain"
+                      wrapperClassName="h-32 w-full"
+                    />
+                    <div className="px-2 py-1.5">
+                      <div className="truncate text-[10px] font-medium text-slate-600 group-hover:text-brand">
+                        {img.source || 'Document image'}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-400">
+                        <span>{img.page ? `Page ${img.page}` : ''}</span>
+                        <span>{Math.round(img.score * 100)}% match</span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
 
           {showSources && (
             <div className="mt-4 border-t border-edge pt-3">

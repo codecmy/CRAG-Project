@@ -1,5 +1,7 @@
-import { BookOpen, CheckCircle2, Globe, Search, Sparkles } from 'lucide-react'
-import type { Trace } from '../types'
+import { useState } from 'react'
+import { BookOpen, CheckCircle2, Globe, ImageIcon, Search, Sparkles } from 'lucide-react'
+import type { ImageResult, Trace } from '../types'
+import { AuthImage, ImageLightbox } from './AuthImage'
 
 interface Props {
   trace: Trace | null
@@ -13,6 +15,7 @@ function verdictMeta(v?: string) {
 }
 
 export default function TracePanel({ trace }: Props) {
+  const [previewImage, setPreviewImage] = useState<ImageResult | null>(null)
   const v = verdictMeta(trace?.verdict)
   const kept = trace?.kept_strips?.length || 0
   const total = trace?.strips_total || 0
@@ -89,6 +92,42 @@ export default function TracePanel({ trace }: Props) {
                 {!trace.doc_scores?.length && <p className="text-xs text-subtle">No document passages were checked.</p>}
               </div>
             </div>
+
+            {(trace.image_results?.length || 0) > 0 && (
+              <div className="rounded-xl border border-edge bg-white p-4 shadow-[0_1px_1px_rgba(15,23,42,.02)]">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ImageIcon size={14} className="text-slate-400" />
+                    <p className="text-sm font-medium text-slate-800">Relevant images</p>
+                  </div>
+                  <span className="text-[11px] text-subtle">{trace.image_results?.length || 0} found</span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {(trace.image_results || []).slice(0, 4).map((img) => (
+                    <button
+                      key={img.image_id}
+                      type="button"
+                      onClick={() => setPreviewImage(img)}
+                      className="block overflow-hidden rounded-lg border border-edge bg-slate-50 text-left transition hover:border-teal-200"
+                    >
+                      <AuthImage
+                        src={img.url}
+                        alt={img.source || 'Relevant image'}
+                        className="h-24 w-full bg-white object-contain"
+                        wrapperClassName="h-24 w-full"
+                      />
+                      <div className="truncate px-1.5 py-1 text-[10px] text-slate-500">
+                        {img.page ? `Page ${img.page}` : 'Image'}
+                        {` · ${Math.round(img.score * 100)}%`}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-subtle">Matched semantically from images extracted from your PDFs. Click to enlarge.</p>
+              </div>
+            )}
+
+            <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
 
             {(trace.web_query || (trace.web_sources?.length || 0) > 0) && (
               <div className="rounded-xl border border-edge bg-white p-4 shadow-[0_1px_1px_rgba(15,23,42,.02)]">

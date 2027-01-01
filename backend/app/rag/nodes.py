@@ -14,6 +14,7 @@ from langchain_core.runnables import Runnable
 
 from app.config import settings
 from app.rag.chains import CORRECTION_HINT, get_chains
+from app.rag.image_vectorstore import search_images
 from app.rag.state import CRAGState
 from app.rag.vectorstore import get_retriever
 from app.rate_limit.budgets import BudgetExceeded, RunBudget
@@ -152,6 +153,26 @@ async def retrieve_node(state: CRAGState) -> dict[str, Any]:
         "budget": budget.to_dict(),
         "status": f"Retrieved {len(docs[:k])} chunks from Postgres pgvector",
     }
+
+
+async def retrieve_images_node(state: CRAGState) -> dict[str, Any]:
+    """Semantic image retrieval over CLIP-embedded images extracted from the user's PDFs.
+
+    Runs as a best-effort side channel: failures never block the text CRAG answer.
+    Runs in parallel with text retrieval, so it must not write shared keys (budget/status).
+    """
+    try:
+        results = await search_images(
+            owner_id=state["user_id"],
+            query=state["question"],
+            k=settings.image_retriever_k,
+            min_score=settings.image_min_score,
+        )
+    except Exception as exc:
+        logger.warning("Image retrieval failed (non-fatal): %s", exc)
+        return {"image_results": []}
+
+    return {"image_results": results}
 
 
 async def eval_each_doc_node(state: CRAGState) -> dict[str, Any]:

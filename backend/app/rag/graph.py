@@ -19,14 +19,19 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> Any:
     g = StateGraph(CRAGState)
 
     g.add_node("retrieve", nodes.retrieve_node)
+    g.add_node("retrieve_images", nodes.retrieve_images_node)
     g.add_node("eval_each_doc", nodes.eval_each_doc_node)
     g.add_node("rewrite_query", nodes.rewrite_query_node)
     g.add_node("web_search", nodes.web_search_node)
     g.add_node("refine", nodes.refine)
     g.add_node("generate", nodes.generate)
 
+    # Retrieve text chunks and semantically matching images in parallel.
+    # Image branch is independent so it doesn't double-trigger eval.
     g.add_edge(START, "retrieve")
+    g.add_edge(START, "retrieve_images")
     g.add_edge("retrieve", "eval_each_doc")
+    g.add_edge("retrieve_images", END)
     g.add_conditional_edges(
         "eval_each_doc",
         nodes.route_after_eval,

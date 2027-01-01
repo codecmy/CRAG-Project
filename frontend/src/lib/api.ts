@@ -26,11 +26,14 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
 
 async function parseError(res: Response): Promise<ApiError> {
   let detail = `Request failed (${res.status})`
-  try {
-    const body = await res.json()
-    detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || body)
-  } catch {
-    detail = (await res.text()) || detail
+  const text = await res.text().catch(() => '')
+  if (text) {
+    try {
+      const body = JSON.parse(text)
+      detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || body)
+    } catch {
+      detail = text
+    }
   }
   const rawRetryAfter = res.headers.get('Retry-After')
   const retryAfter = rawRetryAfter === null ? undefined : Number(rawRetryAfter)
@@ -83,6 +86,16 @@ export async function uploadDocument(file: File): Promise<DocumentItem> {
 export async function deleteDocument(id: string): Promise<void> {
   const res = await apiFetch(`/api/v1/documents/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (!res.ok) throw await parseError(res)
+}
+
+export async function fetchImageBlob(path: string): Promise<Blob> {
+  // Only fetch same-origin API paths so the Bearer token is never sent elsewhere.
+  if (!path.startsWith('/') || path.startsWith('//')) {
+    throw new ApiError('Invalid image URL', 400)
+  }
+  const res = await apiFetch(path)
+  if (!res.ok) throw await parseError(res)
+  return res.blob()
 }
 
 export async function streamChat(

@@ -1,4 +1,4 @@
-"""Background PDF ingestion worker: `python -m app.worker`.
+﻿"""Background PDF ingestion worker: `python -m app.worker`.
 
 Consumes document IDs from the Redis queue so `POST /api/v1/documents` returns 202
 immediately instead of holding an HTTP connection open for many minutes of CPU embedding.
@@ -24,9 +24,11 @@ from app.rag.ingest_queue import (
     enqueue_ingest,
     release_job_lock,
 )
+from app.rag.image_ingestion import ingest_pdf_images
+from app.rag.image_vectorstore import delete_document_images
 from app.rag.ingestion import ingest_pdf
 from app.rag.vectorstore import delete_document
-from app.storage import cleanup_local_path, delete_object, local_path
+from app.storage import cleanup_local_path, delete_object, delete_objects, local_path
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -90,7 +92,25 @@ async def process_job(job: dict[str, Any]) -> None:
                 return
 
         path = await asyncio.to_thread(local_path, storage_key)
+
+        # 1) Text chunks -> pgvector (existing CRAG path)
         chunk_count = await asyncio.to_thread(ingest_pdf, owner_id, doc_id, path, filename)
+
+        # 2) Extract PDF images -> separate image storage + CLIP embedding pipeline.
+        #    Best-effort: image failures do not fail text indexing.
+        image_count = 0
+        try:
+            image_count = await asyncio.to_thread(
+                ingest_pdf_images, owner_id, doc_id, path, filename
+            )
+        except Exception:
+            logger.exception("Image extraction/indexing failed for document %s (text indexed)", doc_id)
+            try:
+                keys = await asyncio.to_thread(delete_document_images, owner_id, doc_id)
+                if keys:
+                    await delete_objects(keys)
+            except Exception:
+                logger.exception("Failed to clean up partial image data for document %s", doc_id)
 
         async with SessionLocal() as session:
             row = await session.get(DocumentRow, doc_id)
@@ -99,10 +119,18 @@ async def process_job(job: dict[str, Any]) -> None:
                 row.chunk_count = chunk_count
                 row.error = None
                 await session.commit()
-        logger.info("Indexed document %s (%d chunks)", doc_id, chunk_count)
+        logger.info(
+            "Indexed document %s (%d chunks, %d images)", doc_id, chunk_count, image_count
+        )
     except Exception as exc:
         logger.exception("Ingestion failed for document %s", doc_id)
         await asyncio.to_thread(delete_document, owner_id, doc_id)
+        try:
+            keys = await asyncio.to_thread(delete_document_images, owner_id, doc_id)
+            if keys:
+                await delete_objects(keys)
+        except Exception:
+            logger.exception("Failed to clean up image data for failed document %s", doc_id)
         async with SessionLocal() as session:
             row = await session.get(DocumentRow, doc_id)
             if row is not None:

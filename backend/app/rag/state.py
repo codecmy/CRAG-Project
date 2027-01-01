@@ -27,6 +27,9 @@ class CRAGState(TypedDict, total=False):
     web_query: str
     web_docs: list[Document]
 
+    # Semantic image matches (CLIP embeddings over images extracted from uploaded PDFs)
+    image_results: list[dict[str, Any]]
+
     answer: str
     budget: dict[str, Any]
     status: str

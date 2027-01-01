@@ -50,6 +50,7 @@ def _initial_state(payload: ChatRequest, user: ClerkIdentity, conversation_id: s
         refined_context="",
         web_query="",
         web_docs=[],
+        image_results=[],
         answer="",
         budget={},
         status="",

@@ -3,7 +3,7 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/opt/models/huggingface \
-    FASTEMBED_CACHE_DIR=/opt/models/fastembed
+    FASTEMBED_CACHE_PATH=/opt/models/fastembed
 
 WORKDIR /app
 
@@ -13,9 +13,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Bake the local embedding model into the image so ECS cold starts never download weights.
+# Bake local embedding models into the image so ECS cold starts never download weights.
+# BGE is small and required for core text RAG, so always bake it.
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
+# CLIP models for semantic image search over images extracted from PDFs.
+# Set BAKE_IMAGE_MODELS=0 for faster local dev builds (models download on first use).
+ARG BAKE_IMAGE_MODELS=1
+RUN if [ "$BAKE_IMAGE_MODELS" = "1" ]; then \
+      python -c "from fastembed import TextEmbedding, ImageEmbedding; TextEmbedding('Qdrant/clip-ViT-B-32-text'); ImageEmbedding('Qdrant/clip-ViT-B-32-vision')"; \
+    else \
+      echo "Skipping CLIP image-model bake (BAKE_IMAGE_MODELS=$BAKE_IMAGE_MODELS); will download on first use"; \
+    fi
 
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 COPY app ./app
 
 RUN useradd --create-home --uid 10001 crag && \

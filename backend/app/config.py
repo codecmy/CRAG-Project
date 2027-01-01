@@ -43,6 +43,17 @@ class Settings(BaseSettings):
     # Embeddings / pgvector
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     fastembed_threads: int | None = None
+    fastembed_cache_dir: str | None = Field(default=None, validation_alias="FASTEMBED_CACHE_PATH")
+
+    # CLIP image embeddings (semantic image search over images extracted from PDFs)
+    image_text_embedding_model: str = "Qdrant/clip-ViT-B-32-text"
+    image_vision_embedding_model: str = "Qdrant/clip-ViT-B-32-vision"
+    image_embedding_dimension: int = 512
+    image_retriever_k: int = 4
+    image_min_score: float = 0.2
+    max_images_per_document: int = 40
+    max_image_bytes: int = 10 * 1024 * 1024
+    min_image_pixels: int = 10_000  # skip tiny icons/logos (width*height)
 
     # LangSmith backend tracing (not surfaced in the UI)
     langchain_tracing_v2: bool = False
@@ -138,6 +149,16 @@ class Settings(BaseSettings):
             f"postgresql://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def sync_sqlalchemy_url(self) -> str:
+        """SQLAlchemy sync URL (psycopg3 driver) for Alembic migrations."""
+        dsn = self.sync_postgres_dsn
+        if dsn.startswith("postgresql://"):
+            return "postgresql+psycopg://" + dsn[len("postgresql://") :]
+        if dsn.startswith("postgres://"):
+            return "postgresql+psycopg://" + dsn[len("postgres://") :]
+        return dsn
 
     @property
     def allowed_origins(self) -> List[str]:

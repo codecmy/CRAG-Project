@@ -23,6 +23,7 @@ def build_trace(state: CRAGState) -> dict[str, Any]:
             {"title": d.metadata.get("title", ""), "url": d.metadata.get("url", "")}
             for d in web_docs
         ],
+        "image_results": state.get("image_results", []),
         "strips_total": len(state.get("strips", [])),
         "kept_strips": state.get("kept_strips", []),
         "budget": budget,

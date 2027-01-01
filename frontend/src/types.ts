@@ -18,6 +18,18 @@ export interface BudgetTrace {
   notes?: string[]
 }
 
+export interface ImageResult {
+  image_id: string
+  document_id: string
+  score: number
+  page?: number | null
+  source?: string
+  content_type?: string
+  width?: number
+  height?: number
+  url: string
+}
+
 export interface Trace {
   verdict: string
   reason: string
@@ -27,6 +39,7 @@ export interface Trace {
   internal_docs_kept?: number
   web_query?: string
   web_sources?: { title: string; url: string }[]
+  image_results?: ImageResult[]
   strips_total?: number
   kept_strips?: string[]
   budget?: BudgetTrace
