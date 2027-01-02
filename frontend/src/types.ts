@@ -1,4 +1,4 @@
-export interface DocScore {
+﻿export interface DocScore {
   index: number
   score: number
   reason: string
@@ -6,6 +6,11 @@ export interface DocScore {
   source: string
   page?: number | null
   preview?: string
+  document_id?: string | null
+  book_id?: string | null
+  book_title?: string | null
+  version_label?: string | null
+  owner_id?: string | null
 }
 
 export interface BudgetTrace {
@@ -28,6 +33,10 @@ export interface ImageResult {
   width?: number
   height?: number
   url: string
+  book_id?: string | null
+  book_title?: string | null
+  version_label?: string | null
+  owner_id?: string | null
 }
 
 export interface Trace {
@@ -43,6 +52,7 @@ export interface Trace {
   strips_total?: number
   kept_strips?: string[]
   budget?: BudgetTrace
+  selected_document_ids?: string[]
 }
 
 export interface Thread {
@@ -67,6 +77,59 @@ export interface DocumentItem {
   chunk_count: number
   size_bytes: number
   error?: string | null
+  created_at: string
+  book_id?: string | null
+  version_number?: number
+  version_label?: string | null
+  is_latest?: boolean
+  book_title?: string | null
+  visibility?: string | null
+  owner_id?: string | null
+}
+
+export interface BookVersion {
+  id: string
+  filename: string
+  status: string
+  chunk_count: number
+  size_bytes: number
+  error?: string | null
+  created_at: string
+  version_number: number
+  version_label?: string | null
+  is_latest: boolean
+}
+
+export interface Book {
+  id: string
+  owner_id: string
+  owner_email?: string | null
+  title: string
+  description?: string | null
+  visibility: 'private' | 'public' | string
+  is_owner: boolean
+  in_library: boolean
+  library_source?: string | null
+  can_manage: boolean
+  created_at: string
+  updated_at: string
+  versions: BookVersion[]
+}
+
+export interface LibraryItem {
+  id: string
+  source: string
+  created_at: string
+  book: Book
+}
+
+export interface AccessGrant {
+  id: string
+  book_id: string
+  book_title?: string | null
+  owner_id: string
+  grantee_user_id: string
+  grantee_email?: string | null
   created_at: string
 }
 

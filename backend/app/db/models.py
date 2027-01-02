@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -31,13 +31,42 @@ class User(Base):
     )
 
 
+class Book(Base):
+    """Logical book owned by a user. A book can have multiple PDF versions."""
+
+    __tablename__ = "books"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(512))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # private = only owner (and explicitly granted users) can see/use; public = discoverable in grand library
+    visibility: Mapped[str] = mapped_column(String(16), default="private", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (Index("ix_books_owner_title", "owner_id", "title"),)
+
+
 class Document(Base):
+    """A single uploaded PDF version of a Book."""
+
     __tablename__ = "documents"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     owner_id: Mapped[str] = mapped_column(
         String(255), ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    book_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("books.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    version_number: Mapped[int] = mapped_column(Integer, default=1)
+    version_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_latest: Mapped[bool] = mapped_column(Boolean, default=True)
     filename: Mapped[str] = mapped_column(String(512))
     storage_key: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(32), default="processing", index=True)
@@ -45,6 +74,48 @@ class Document(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (Index("ix_documents_book_version", "book_id", "version_number"),)
+
+
+class LibraryItem(Base):
+    """A book in a user's personal library (owned, shared by owner, or added public)."""
+
+    __tablename__ = "library_items"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    book_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("books.id", ondelete="CASCADE"), index=True
+    )
+    source: Mapped[str] = mapped_column(String(16), default="owned")  # owned|shared|public
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_library_items_user_book"),)
+
+
+class BookAccessGrant(Base):
+    """Owner-initiated share grant. Presence = access granted; deletion = revoked."""
+
+    __tablename__ = "book_access_grants"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    book_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("books.id", ondelete="CASCADE"), index=True
+    )
+    owner_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    grantee_user_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("book_id", "grantee_user_id", name="uq_book_access_grants_book_grantee"),
+    )
 
 
 class Conversation(Base):

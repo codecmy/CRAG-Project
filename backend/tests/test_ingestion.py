@@ -54,14 +54,14 @@ def test_ingest_pdf_caps_pages_and_chunks_and_stamps_ownership(monkeypatch):
     monkeypatch.setattr(
         ingestion,
         "add_documents",
-        lambda owner, doc_id, filename, chunks: captured.append(
-            (owner, doc_id, filename, len(chunks))
+        lambda owner, doc_id, filename, chunks, **kw: captured.append(
+            (owner, doc_id, filename, len(chunks), kw.get("book_id"), kw.get("version_label"))
         ),
     )
 
     _fake_pdf(monkeypatch, pages=3, chunks=["hello world", "second chunk"])
     assert ingestion.ingest_pdf("user-a", "doc-1", "/tmp/a.pdf", "a.pdf") == 2
-    assert captured == [("user-a", "doc-1", "a.pdf", 2)]
+    assert captured == [("user-a", "doc-1", "a.pdf", 2, None, None)]
 
     _fake_pdf(monkeypatch, pages=settings.max_pdf_pages + 1, chunks=["x"])
     with pytest.raises(ingestion.IngestionError, match="page limit"):
@@ -197,7 +197,8 @@ async def test_worker_process_job_success_and_failure(monkeypatch):
     monkeypatch.setattr(worker, "release_job_lock", release)
     monkeypatch.setattr(worker, "local_path", lambda key: "/tmp/crag-uploads/job.pdf")
     monkeypatch.setattr(worker, "cleanup_local_path", lambda path: None)
-    monkeypatch.setattr(worker, "ingest_pdf", lambda *a: 7)
+    monkeypatch.setattr(worker, "ingest_pdf", lambda *a, **k: 7)
+    monkeypatch.setattr(worker, "ingest_pdf_images", lambda *a, **k: 0)
     removed_chunks = []
     deleted_objects = []
     monkeypatch.setattr(
@@ -220,7 +221,7 @@ async def test_worker_process_job_success_and_failure(monkeypatch):
     release.assert_awaited_once_with("doc-1")
     assert removed_chunks == []
 
-    def _boom(*a):
+    def _boom(*a, **k):
         raise RuntimeError("corrupt pdf")
 
     monkeypatch.setattr(worker, "ingest_pdf", _boom)

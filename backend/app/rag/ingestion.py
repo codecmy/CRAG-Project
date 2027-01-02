@@ -15,7 +15,17 @@ class IngestionError(Exception):
     """Raised when a PDF violates ingestion limits or cannot be processed."""
 
 
-def ingest_pdf(owner_id: str, document_id: str, file_path: str | Path, filename: str) -> int:
+def ingest_pdf(
+    owner_id: str,
+    document_id: str,
+    file_path: str | Path,
+    filename: str,
+    *,
+    book_id: str | None = None,
+    version_number: int | None = None,
+    version_label: str | None = None,
+    book_title: str | None = None,
+) -> int:
     docs = PyPDFLoader(str(file_path)).load()
     if len(docs) > settings.max_pdf_pages:
         raise IngestionError(
@@ -39,5 +49,14 @@ def ingest_pdf(owner_id: str, document_id: str, file_path: str | Path, filename:
             f"{settings.max_chunks_per_document}-chunk limit"
         )
 
-    add_documents(owner_id, document_id, filename, chunks)
+    add_documents(
+        owner_id,
+        document_id,
+        filename,
+        chunks,
+        book_id=book_id,
+        version_number=version_number,
+        version_label=version_label,
+        book_title=book_title,
+    )
     return len(chunks)

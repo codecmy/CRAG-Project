@@ -17,6 +17,7 @@ def build_trace(state: CRAGState) -> dict[str, Any]:
         "thresholds": {"upper": settings.upper_th, "lower": settings.lower_th},
         "status": state.get("status", ""),
         "doc_scores": state.get("doc_scores", []),
+        "selected_document_ids": state.get("selected_document_ids", []),
         "internal_docs_kept": len(state.get("good_docs", [])),
         "web_query": state.get("web_query", ""),
         "web_sources": [

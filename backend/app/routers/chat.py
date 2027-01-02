@@ -19,6 +19,7 @@ from app.config import settings
 from app.db.history import append_messages, ensure_conversation
 from app.db.models import Conversation, Message, QueryRun, User as UserRow
 from app.db.postgres import SessionLocal, get_session
+from app.rag.access import get_accessible_document_ids_for_books
 from app.rag.graph import build_graph
 from app.rag.observability import build_trace
 from app.rag.state import CRAGState
@@ -34,12 +35,20 @@ def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-def _initial_state(payload: ChatRequest, user: ClerkIdentity, conversation_id: str, run_id: str) -> CRAGState:
+def _initial_state(
+    payload: ChatRequest,
+    user: ClerkIdentity,
+    conversation_id: str,
+    run_id: str,
+    *,
+    selected_document_ids: list[str] | None = None,
+) -> CRAGState:
     return CRAGState(
         question=payload.question.strip(),
         user_id=user.user_id,
         conversation_id=conversation_id,
         run_id=run_id,
+        selected_document_ids=selected_document_ids or [],
         docs=[],
         doc_scores=[],
         good_docs=[],
@@ -132,8 +141,17 @@ async def _prepare(
         await _ensure_user(session, user)
         conv = await ensure_conversation(session, user.user_id, payload.thread_id)
         conversation_id = conv.id
+        # Resolve scope: explicit selected versions, else default to all indexed versions
+        # in the user's personal library. This keeps answers grounded in library books.
+        selected = payload.selected_document_ids or None
+        selected_document_ids = await get_accessible_document_ids_for_books(
+            session,
+            user.user_id,
+            document_ids=selected,
+            book_ids=None,
+        )
 
-    state = _initial_state(payload, user, conversation_id, run_id)
+    state = _initial_state(payload, user, conversation_id, run_id, selected_document_ids=selected_document_ids)
     config = _run_config(conversation_id, user, run_id)
     return conversation_id, run_id, time.monotonic(), state, config
 

@@ -5,13 +5,15 @@ import ChatWindow from './components/ChatWindow'
 import ThreadSidebar from './components/ThreadSidebar'
 import TracePanel from './components/TracePanel'
 import UploadDialog from './components/UploadDialog'
-import { deleteDocument, deleteThread, listDocuments, listThreads, setTokenProvider } from './lib/api'
-import type { DocumentItem, Thread, Trace } from './types'
+import { deleteDocument, deleteThread, listDocuments, listLibrary, listThreads, setTokenProvider } from './lib/api'
+import type { DocumentItem, LibraryItem, Thread, Trace } from './types'
 
 function Workspace() {
   const { getToken } = useAuth()
   const [threads, setThreads] = useState<Thread[]>([])
   const [documents, setDocuments] = useState<DocumentItem[]>([])
+  const [library, setLibrary] = useState<LibraryItem[]>([])
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[] | null>(null)
   const [activeThread, setActiveThread] = useState<string | null>(null)
   const [trace, setTrace] = useState<Trace | null>(null)
   const [showUpload, setShowUpload] = useState(false)
@@ -46,16 +48,30 @@ function Workspace() {
     }
   }, [])
 
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const items = await listLibrary()
+      setLibrary(items)
+      // prune selection to still-accessible indexed docs
+      const allowed = new Set(items.flatMap((li) => li.book.versions.filter((v) => v.status === 'indexed').map((v) => v.id)))
+      setSelectedDocumentIds((prev) => prev === null ? null : prev.filter((id) => allowed.has(id)))
+    } catch (e) {
+      console.error('Failed to load library', e)
+    }
+  }, [])
+
   useEffect(() => {
     void refreshThreads()
     void refreshDocuments()
-  }, [refreshThreads, refreshDocuments])
+    void refreshLibrary()
+  }, [refreshThreads, refreshDocuments, refreshLibrary])
 
   useEffect(() => {
-    if (!documents.some((d) => d.status === 'processing')) return
-    const timer = setInterval(() => void refreshDocuments(), 3000)
+    const processing = documents.some((d) => d.status === 'processing') || library.some((li) => li.book.versions.some((v) => v.status === 'processing'))
+    if (!processing) return
+    const timer = setInterval(() => { void refreshDocuments(); void refreshLibrary() }, 3000)
     return () => clearInterval(timer)
-  }, [documents, refreshDocuments])
+  }, [documents, library, refreshDocuments, refreshLibrary])
 
   useEffect(() => {
     if (!rateNotice) return
@@ -80,10 +96,12 @@ function Workspace() {
   const onDeleteDocument = async (id: string) => {
     await deleteDocument(id)
     await refreshDocuments()
+    await refreshLibrary()
   }
 
   const onTrace = useCallback((t: Trace | null) => setTrace(t), [])
   const indexedCount = documents.filter((d) => d.status === 'indexed').length
+  const indexedLibraryCount = library.flatMap((li) => li.book.versions).filter((v) => v.status === 'indexed').length
 
   return (
     <div className="flex h-screen flex-col overflow-hidden text-text">
@@ -135,11 +153,15 @@ function Workspace() {
             threads={threads}
             activeThread={activeThread}
             documents={documents}
+            library={library}
+            selectedDocumentIds={selectedDocumentIds}
+            onSelectedDocumentIdsChange={setSelectedDocumentIds}
             onSelect={(id) => { setActiveThread(id); setMobileNav(false) }}
             onNew={() => { setActiveThread(null); setTrace(null); setMobileNav(false) }}
             onDeleteThread={(id) => void onDeleteThread(id)}
             onOpenUpload={() => setShowUpload(true)}
             onDeleteDocument={(id) => void onDeleteDocument(id)}
+            onRefreshLibrary={() => { void refreshLibrary(); void refreshDocuments() }}
           />
         </div>
 
@@ -151,11 +173,15 @@ function Workspace() {
                 threads={threads}
                 activeThread={activeThread}
                 documents={documents}
+                library={library}
+                selectedDocumentIds={selectedDocumentIds}
+                onSelectedDocumentIdsChange={setSelectedDocumentIds}
                 onSelect={(id) => { setActiveThread(id); setMobileNav(false) }}
                 onNew={() => { setActiveThread(null); setTrace(null); setMobileNav(false) }}
                 onDeleteThread={(id) => void onDeleteThread(id)}
                 onOpenUpload={() => { setShowUpload(true); setMobileNav(false) }}
                 onDeleteDocument={(id) => void onDeleteDocument(id)}
+                onRefreshLibrary={() => { void refreshLibrary(); void refreshDocuments() }}
               />
             </div>
           </div>
@@ -163,7 +189,8 @@ function Workspace() {
 
         <ChatWindow
           threadId={activeThread}
-          hasDocuments={indexedCount > 0}
+          hasDocuments={indexedLibraryCount > 0}
+          selectedDocumentIds={selectedDocumentIds}
           onThreadCreated={onThreadCreated}
           onTrace={onTrace}
           onRateLimit={(retryAfter) =>
@@ -179,7 +206,8 @@ function Workspace() {
       {showUpload && (
         <UploadDialog
           onClose={() => setShowUpload(false)}
-          onUploaded={() => void refreshDocuments()}
+          onUploaded={() => { void refreshDocuments(); void refreshLibrary() }}
+          books={library.filter((li) => li.book.is_owner).map((li) => li.book)}
         />
       )}
       {busy && <span className="sr-only">Generating answer</span>}

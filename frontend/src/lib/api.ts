@@ -1,4 +1,4 @@
-import type { DocumentItem, StoredMessage, StreamEvent, Thread } from '../types'
+﻿import type { AccessGrant, Book, DocumentItem, LibraryItem, StoredMessage, StreamEvent, Thread } from '../types'
 
 type TokenProvider = () => Promise<string | null>
 let tokenProvider: TokenProvider = async () => null
@@ -75,9 +75,11 @@ export async function getDocument(id: string): Promise<DocumentItem> {
   return res.json()
 }
 
-export async function uploadDocument(file: File): Promise<DocumentItem> {
+export async function uploadDocument(file: File, opts?: { bookId?: string; title?: string }): Promise<DocumentItem> {
   const form = new FormData()
   form.append('file', file)
+  if (opts?.bookId) form.append('book_id', opts.bookId)
+  if (opts?.title) form.append('title', opts.title)
   const res = await apiFetch('/api/v1/documents', { method: 'POST', body: form })
   if (!res.ok) throw await parseError(res)
   return res.json()
@@ -88,8 +90,61 @@ export async function deleteDocument(id: string): Promise<void> {
   if (!res.ok) throw await parseError(res)
 }
 
+export async function listLibrary(): Promise<LibraryItem[]> {
+  const res = await apiFetch('/api/v1/library')
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
+export async function discoverLibrary(q: string): Promise<Book[]> {
+  const qs = new URLSearchParams({ q })
+  const res = await apiFetch(`/api/v1/library/discover?${qs.toString()}`)
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
+export async function addLibraryBook(bookId: string): Promise<LibraryItem> {
+  const res = await apiFetch('/api/v1/library/add', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ book_id: bookId }),
+  })
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
+export async function updateBookVisibility(bookId: string, visibility: 'private' | 'public'): Promise<Book> {
+  const res = await apiFetch(`/api/v1/books/${encodeURIComponent(bookId)}/visibility`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ visibility }),
+  })
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
+export async function listBookGrants(bookId: string): Promise<AccessGrant[]> {
+  const res = await apiFetch(`/api/v1/books/${encodeURIComponent(bookId)}/grants`)
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
+export async function grantBookAccess(bookId: string, granteeUserId: string): Promise<AccessGrant> {
+  const res = await apiFetch(`/api/v1/books/${encodeURIComponent(bookId)}/grants`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ grantee_user_id: granteeUserId }),
+  })
+  if (!res.ok) throw await parseError(res)
+  return res.json()
+}
+
+export async function revokeBookAccess(bookId: string, granteeUserId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/books/${encodeURIComponent(bookId)}/grants/${encodeURIComponent(granteeUserId)}`, { method: 'DELETE' })
+  if (!res.ok) throw await parseError(res)
+}
+
 export async function fetchImageBlob(path: string): Promise<Blob> {
-  // Only fetch same-origin API paths so the Bearer token is never sent elsewhere.
   if (!path.startsWith('/') || path.startsWith('//')) {
     throw new ApiError('Invalid image URL', 400)
   }
@@ -101,12 +156,17 @@ export async function fetchImageBlob(path: string): Promise<Blob> {
 export async function streamChat(
   question: string,
   threadId: string | null,
+  selectedDocumentIds: string[] | null,
   onEvent: (event: StreamEvent) => void,
 ): Promise<void> {
   const res = await apiFetch('/api/v1/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, thread_id: threadId }),
+    body: JSON.stringify({
+      question,
+      thread_id: threadId,
+      selected_document_ids: selectedDocumentIds ?? undefined,
+    }),
   })
   if (!res.ok) throw await parseError(res)
   if (!res.body) throw new ApiError('Streaming not supported by browser', 500)

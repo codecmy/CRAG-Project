@@ -13,6 +13,9 @@ class CRAGState(TypedDict, total=False):
     conversation_id: str
     run_id: str
 
+    # Pre-authorized document/version IDs defining retrieval scope (personal library selection).
+    selected_document_ids: list[str]
+
     docs: list[Document]
     doc_scores: list[dict[str, Any]]
     good_docs: list[Document]

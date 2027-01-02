@@ -1,17 +1,17 @@
 ﻿"""Image endpoints: semantic search over extracted PDF images and image serving."""
-
 from __future__ import annotations
 
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.clerk import ClerkIdentity, get_current_user
-from app.db.models import ImageAsset
+from app.db.models import Book, BookAccessGrant, Document as DocumentRow, ImageAsset
 from app.db.postgres import get_session
+from app.rag.access import get_accessible_document_ids_for_books
 from app.rag.image_vectorstore import search_images
 from app.storage import read_object
 
@@ -22,9 +22,14 @@ router = APIRouter(prefix="/api/v1/images", tags=["images"])
 async def semantic_image_search(
     q: str = Query(min_length=1, max_length=500),
     k: int = Query(default=4, ge=1, le=12),
+    document_id: list[str] | None = Query(default=None),
     user: ClerkIdentity = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
-    results = await search_images(owner_id=user.user_id, query=q, k=k)
+    allowed_doc_ids = await get_accessible_document_ids_for_books(
+        session, user.user_id, document_ids=document_id, book_ids=None
+    )
+    results = await search_images(owner_id=user.user_id, query=q, k=k, document_ids=allowed_doc_ids)
     return {"query": q, "results": results}
 
 
@@ -35,9 +40,16 @@ async def list_images(
     user: ClerkIdentity = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[dict]:
+    access_clause = or_(
+        Book.owner_id == user.user_id,
+        Book.visibility == "public",
+        Book.id.in_(select(BookAccessGrant.book_id).where(BookAccessGrant.grantee_user_id == user.user_id)),
+    )
     stmt = (
         select(ImageAsset)
-        .where(ImageAsset.owner_id == user.user_id)
+        .join(DocumentRow, DocumentRow.id == ImageAsset.document_id)
+        .join(Book, Book.id == DocumentRow.book_id)
+        .where(access_clause)
         .order_by(ImageAsset.created_at.desc())
         .limit(limit)
     )
@@ -66,10 +78,19 @@ async def get_image_content(
     user: ClerkIdentity = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    result = await session.execute(
-        select(ImageAsset).where(ImageAsset.id == image_id, ImageAsset.owner_id == user.user_id)
+    access_clause = or_(
+        Book.owner_id == user.user_id,
+        Book.visibility == "public",
+        Book.id.in_(select(BookAccessGrant.book_id).where(BookAccessGrant.grantee_user_id == user.user_id)),
     )
-    row = result.scalar_one_or_none()
+    stmt = (
+        select(ImageAsset)
+        .join(DocumentRow, DocumentRow.id == ImageAsset.document_id)
+        .join(Book, Book.id == DocumentRow.book_id)
+        .where(ImageAsset.id == image_id)
+        .where(access_clause)
+    )
+    row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Image not found")
     try:

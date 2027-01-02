@@ -14,7 +14,7 @@ from app.config import settings
 from app.db.postgres import checkpointer, init_db
 from app.rag.ingest_queue import close as close_ingest_queue
 from app.rate_limit.limiter import RateLimitExceeded, limiter
-from app.routers import chat, documents, health, images
+from app.routers import chat, documents, health, images, library
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -73,3 +73,4 @@ app.include_router(health.router)
 app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(images.router)
+app.include_router(library.router)

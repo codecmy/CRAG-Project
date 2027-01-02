@@ -102,6 +102,10 @@ def add_image_embeddings(
             "width": row.get("width", 0),
             "height": row.get("height", 0),
             "kind": "pdf_image",
+            "book_id": row.get("book_id"),
+            "book_title": row.get("book_title"),
+            "version_number": row.get("version_number"),
+            "version_label": row.get("version_label"),
         }
         assets.append(
             ImageAsset(
@@ -173,11 +177,24 @@ async def search_images(
     query: str,
     k: int | None = None,
     min_score: float | None = None,
+    document_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Semantic image search over CLIP image embeddings (owner-scoped)."""
+    """Semantic image search over CLIP image embeddings.
+
+    document_ids is an explicit, pre-authorized allowlist (owner/shared/public scope).
+    If document_ids is provided as an empty list, no results are returned.
+    """
     _require_owner(owner_id)
     k = k or settings.image_retriever_k
     min_score = settings.image_min_score if min_score is None else min_score
+
+    where_clause = ImageEmbedding.owner_id == owner_id
+    if document_ids is not None:
+        cleaned = [str(d).strip() for d in document_ids if str(d).strip()]
+        if not cleaned:
+            return []
+        where_clause = ImageEmbedding.document_id.in_(cleaned)
+
     query_vec = await asyncio.to_thread(embed_image_query, query)
     # cosine distance: smaller = closer. similarity = 1 - distance
     distance = ImageEmbedding.embedding.cosine_distance(query_vec).label("distance")
@@ -188,7 +205,7 @@ async def search_images(
             ImageEmbedding.metadata_,
             distance,
         )
-        .where(ImageEmbedding.owner_id == owner_id)
+        .where(where_clause)
         .order_by("distance")
         .limit(k)
     )
@@ -213,6 +230,10 @@ async def search_images(
                 "height": meta.get("height", 0),
                 "storage_key": meta.get("storage_key"),
                 "url": f"/api/v1/images/{row.image_id}/content",
+                "book_id": meta.get("book_id"),
+                "book_title": meta.get("book_title"),
+                "version_label": meta.get("version_label") or (f"v{meta.get('version_number')}" if meta.get('version_number') else None),
+                "owner_id": meta.get("owner_id"),
             }
         )
     return results

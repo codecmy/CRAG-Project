@@ -94,14 +94,32 @@ async def process_job(job: dict[str, Any]) -> None:
         path = await asyncio.to_thread(local_path, storage_key)
 
         # 1) Text chunks -> pgvector (existing CRAG path)
-        chunk_count = await asyncio.to_thread(ingest_pdf, owner_id, doc_id, path, filename)
+        chunk_count = await asyncio.to_thread(
+            ingest_pdf,
+            owner_id,
+            doc_id,
+            path,
+            filename,
+            book_id=str(job.get("book_id") or "") or None,
+            version_number=int(job["version_number"]) if job.get("version_number") is not None else None,
+            version_label=str(job.get("version_label") or "") or None,
+            book_title=str(job.get("book_title") or "") or None,
+        )
 
         # 2) Extract PDF images -> separate image storage + CLIP embedding pipeline.
         #    Best-effort: image failures do not fail text indexing.
         image_count = 0
         try:
             image_count = await asyncio.to_thread(
-                ingest_pdf_images, owner_id, doc_id, path, filename
+                ingest_pdf_images,
+                owner_id,
+                doc_id,
+                path,
+                filename,
+                book_id=str(job.get("book_id") or "") or None,
+                version_number=int(job["version_number"]) if job.get("version_number") is not None else None,
+                version_label=str(job.get("version_label") or "") or None,
+                book_title=str(job.get("book_title") or "") or None,
             )
         except Exception:
             logger.exception("Image extraction/indexing failed for document %s (text indexed)", doc_id)

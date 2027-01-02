@@ -42,7 +42,17 @@ def _normalize_image(img: Image.Image) -> Image.Image:
     return img
 
 
-def ingest_pdf_images(owner_id: str, document_id: str, file_path: str | Path, filename: str) -> int:
+def ingest_pdf_images(
+    owner_id: str,
+    document_id: str,
+    file_path: str | Path,
+    filename: str,
+    *,
+    book_id: str | None = None,
+    version_number: int | None = None,
+    version_label: str | None = None,
+    book_title: str | None = None,
+) -> int:
     """Extract embedded images from a PDF, store them, and index CLIP vectors.
 
     This runs as part of the async ingestion worker (separate from text chunking).
@@ -103,6 +113,10 @@ def ingest_pdf_images(owner_id: str, document_id: str, file_path: str | Path, fi
                     "height": height,
                     "size_bytes": len(data),
                     "image": norm,
+                    "book_id": book_id,
+                    "version_number": version_number,
+                    "version_label": version_label or (f"v{version_number}" if version_number else None),
+                    "book_title": book_title,
                 }
             )
         if len(candidates) >= settings.max_images_per_document:

@@ -145,13 +145,17 @@ async def retrieve_node(state: CRAGState) -> dict[str, Any]:
     budget.check_time()
     started = time.perf_counter()
     k = min(settings.retriever_k, settings.max_docs_per_query)
-    retriever = get_retriever(state["user_id"], k=k)
+    selected_document_ids = state.get("selected_document_ids")
+    retriever = get_retriever(state["user_id"], k=k, document_ids=selected_document_ids)
     docs = await retriever.ainvoke(state["question"])
     budget.timings_ms["retrieve"] = round(budget.timings_ms.get("retrieve", 0.0) + (time.perf_counter() - started) * 1000, 2)
+    scope_note = ""
+    if selected_document_ids is not None:
+        scope_note = f" (scoped to {len([d for d in selected_document_ids if str(d).strip()])} selected version(s))"
     return {
         "docs": docs[:k],
         "budget": budget.to_dict(),
-        "status": f"Retrieved {len(docs[:k])} chunks from Postgres pgvector",
+        "status": f"Retrieved {len(docs[:k])} chunks from personal library{scope_note}",
     }
 
 
@@ -167,7 +171,12 @@ async def retrieve_images_node(state: CRAGState) -> dict[str, Any]:
             query=state["question"],
             k=settings.image_retriever_k,
             min_score=settings.image_min_score,
+            document_ids=state.get("selected_document_ids"),
         )
+    except asyncio.CancelledError:
+        # Request/graph cancellation should not surface as an image-retrieval error.
+        logger.info("Image retrieval cancelled (non-fatal)")
+        return {"image_results": []}
     except Exception as exc:
         logger.warning("Image retrieval failed (non-fatal): %s", exc)
         return {"image_results": []}
@@ -218,6 +227,11 @@ async def eval_each_doc_node(state: CRAGState) -> dict[str, Any]:
                 "source": doc.metadata.get("source") or doc.metadata.get("url") or "unknown",
                 "page": doc.metadata.get("page"),
                 "preview": doc.page_content[:220],
+                "document_id": doc.metadata.get("document_id"),
+                "book_id": doc.metadata.get("book_id"),
+                "book_title": doc.metadata.get("book_title"),
+                "version_label": doc.metadata.get("version_label") or (f"v{doc.metadata.get('version_number')}" if doc.metadata.get('version_number') else None),
+                "owner_id": doc.metadata.get("owner_id"),
             }
 
     results = await asyncio.gather(*(score_one(i, d) for i, d in enumerate(docs)))
